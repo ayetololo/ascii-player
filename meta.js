@@ -1,0 +1,57 @@
+// Small pure helpers for song metadata, search and display.
+export const baseName = name => String(name).replace(/\.[^.]*$/, '');
+
+export function titleFromFilename(name) {
+  let s = baseName(name).replace(/_/g, ' ');
+  s = s.replace(/\s*\(\d+\)\s*$/, '');                 // "(1)" copy suffix
+  const stripped = s.replace(/^\s*\d{1,3}\s*[-.)]\s*(?=\D)/, ''); // leading track number, not "10.000 Nights"
+  if (stripped.trim()) s = stripped;
+  s = s.replace(/\s+/g, ' ').trim();
+  return s || 'Untitled';
+}
+
+export const songKey = f => `${f.name}|${f.size}|${f.lastModified ?? 0}`;
+
+export const normalize = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+export function searchSongs(songs, query) {
+  const words = normalize(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return songs;
+  return songs.filter(s => {
+    const hay = normalize(`${s.title} ${s.artist} ${s.album}`);
+    return words.every(w => hay.includes(w));
+  });
+}
+
+const cmp = (a, b) => normalize(a).localeCompare(normalize(b));
+
+export function sortSongs(songs) {
+  return [...songs].sort((a, b) => cmp(a.title, b.title) || cmp(a.artist, b.artist));
+}
+
+export function groupBy(songs, field) {
+  const map = new Map();
+  for (const s of songs) {
+    const k = s[field] || 'Unknown';
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(s);
+  }
+  return [...map.entries()].sort((a, b) => cmp(a[0], b[0])).map(([name, list]) => ({
+    name,
+    songs: field === 'album'
+      ? list.sort((a, b) => (a.track ?? 1e9) - (b.track ?? 1e9) || cmp(a.title, b.title))
+      : list.sort((a, b) => cmp(a.album, b.album) || (a.track ?? 1e9) - (b.track ?? 1e9) || cmp(a.title, b.title)),
+  }));
+}
+
+export function formatTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  return Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
+}
+
+export function formatBytes(n) {
+  if (!Number.isFinite(n)) return '?';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0; while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : String(n)) + ' ' + units[i];
+}

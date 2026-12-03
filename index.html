@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ASCII Player</title>
+<meta name="theme-color" content="#040405">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ASCII Player">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <main id="stage">
+    <canvas id="cv" aria-label="Animated ASCII art"></canvas>
+    <div class="top">
+      <button type="button" id="openLibrary">LIBRARY</button>
+      <div class="mode">
+        <button type="button" id="modeBtn" aria-haspopup="true" aria-expanded="false">ROSE ▾</button>
+        <div id="menu" role="menu" hidden></div>
+      </div>
+    </div>
+    <div id="empty" hidden>
+      <p>No songs yet</p>
+      <button type="button" id="emptyAdd">+ ADD SONGS</button>
+    </div>
+    <section id="lyrics" hidden aria-label="Lyrics">
+      <div class="bar"><span>LYRICS</span><button type="button" id="closeLyrics">CLOSE</button></div>
+      <div id="lyricsBody"></div>
+    </section>
+    <section id="library" hidden aria-label="Library">
+      <div class="bar">
+        <button type="button" id="closeLibrary">&lt; BACK</button>
+        <span class="adds">
+          <button type="button" id="addSongs">+ ADD SONGS</button>
+          <button type="button" id="addFolder" hidden>+ FOLDER</button>
+        </span>
+      </div>
+      <nav id="tabs" aria-label="Library sections">
+        <button type="button" data-tab="songs">SONGS</button>
+        <button type="button" data-tab="albums">ALBUMS</button>
+        <button type="button" data-tab="artists">ARTISTS</button>
+        <button type="button" data-tab="playlists">PLAYLISTS</button>
+        <button type="button" data-tab="liked">LIKED</button>
+        <button type="button" data-tab="queue">QUEUE</button>
+      </nav>
+      <input type="search" id="search" placeholder="search" autocomplete="off" aria-label="Search songs">
+      <div id="importReport" class="report" hidden></div>
+      <div id="list"></div>
+      <div class="libfoot">
+        <div id="libStats"></div>
+        <div class="toggles">
+          <button type="button" id="shuffleBtn" aria-pressed="false">SHUFFLE OFF</button>
+          <button type="button" id="repeatBtn">REPEAT OFF</button>
+        </div>
+        <label class="check"><input type="checkbox" id="lyricsOnline" checked> look up lyrics online (sends song title and artist to lrclib.net)</label>
+        <div class="toggles">
+          <button type="button" id="exportBackup">EXPORT PLAYLISTS + LIKES</button>
+          <button type="button" id="importBackup">IMPORT</button>
+        </div>
+        <div id="backupReport" class="report" hidden></div>
+      </div>
+    </section>
+  </main>
+  <div id="track" role="slider" aria-label="Position in song" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><div id="fill"></div></div>
+  <footer>
+    <div class="meta" id="npTitle"><b></b><span></span></div>
+    <div id="time">0:00 / 0:00</div>
+    <div class="ctl">
+      <button type="button" id="openLyrics" aria-label="Lyrics">LYR</button>
+      <button type="button" id="prev" aria-label="Previous">|◄</button>
+      <button type="button" id="play" aria-label="Play">▶</button>
+      <button type="button" id="next" aria-label="Next">►|</button>
+    </div>
+  </footer>
+</div>
+<input type="file" id="filePick" multiple accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.lrc,.txt" hidden>
+<input type="file" id="folderPick" webkitdirectory multiple hidden>
+<input type="file" id="backupPick" accept=".json,application/json" hidden>
+<audio id="audio" preload="auto"></audio>
+<script src="jsmediatags.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
