@@ -1,0 +1,10 @@
+{
+  "name": "ascii-player",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:unit": "node --test tests/unit/*.test.js",
+    "test:e2e": "node tests/e2e/smoke.spec.js",
+    "test": "npm run test:unit && npm run test:e2e"
+  }
+}
