@@ -8,7 +8,7 @@ import { analyzeBlob, MAX_ANALYZE_SECONDS } from './analyze.js';
 import { levelsAt } from './spectrum.js';
 import { lyricsFor } from './lyrics.js';
 import { exportBackup, importBackup } from './backup.js';
-import { sortSongs } from './meta.js';
+import { sortSongs, splitArtistTitleText } from './meta.js';
 import { createEngine } from './visuals/engine.js';
 import rose from './visuals/rose.js';
 import signal from './visuals/signal.js';
@@ -235,6 +235,13 @@ $('backupPick').addEventListener('change', async e => {
     $('lyricsOnline').checked = await db.kvGet('lyricsOnline', true);
     paintRepeat();
     measure = (await db.kvGet('measuring', 0)) < 2;
+    if (!(await db.kvGet('namesSplit', false))) {               // once: songs added before file names were understood
+      for (const s of await db.allSongs()) {
+        const named = s.artist === 'Unknown artist' ? splitArtistTitleText(s.title) : null;
+        if (named) await db.updateSong(s.id, { title: named.title, artist: named.artist, lyricsMiss: 0 });
+      }
+      await db.kvSet('namesSplit', true);
+    }
     await refreshEmpty();
   } catch (e) {
     console.error(e);

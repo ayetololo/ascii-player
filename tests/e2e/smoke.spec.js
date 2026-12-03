@@ -329,6 +329,13 @@ const sections = {
     // search finds across everything, whatever section is open
     await page.fill('#search', 'neon');
     assert.equal(await page.locator('.row[data-id]').count(), 1);
+    // songs added by the first version kept "Artist - Title" as the title: tidied once on start
+    const a = list.find(s => s.title === 'a');
+    await page.evaluate(async id => { const { db } = window.__app; await db.updateSong(id, { title: 'Mira Vale - Low Tide', artist: 'Unknown artist' }); await db.kvSet('namesSplit', false); }, a.id);
+    await page.reload();
+    await page.waitForFunction(() => window.__app && window.__app.ready);
+    const tidy = (await songs(page)).find(s => s.id === a.id);
+    assert.deepEqual([tidy.title, tidy.artist], ['Low Tide', 'Mira Vale']);
     await context.close();
   },
 };
