@@ -6,16 +6,21 @@ export function createLyricsView({ player, load }) {
   let lines = [], synced = false, active = -2, shownFor = null, ticket = 0;
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const message = text => { lines = []; synced = false; body.innerHTML = `<p class="none">${esc(text)}</p>`; };
+  const message = (text, extra = '') => { lines = []; synced = false; body.innerHTML = `<p class="none">${esc(text)}</p>${extra}`; };
 
-  async function show(song) {
+  async function show(song, again = false) {
     const my = ++ticket;
     shownFor = song ? song.id : null; active = -2;
     if (!song) return message('Nothing is playing');
-    message('…');
-    const res = await load(song);
+    message('Looking…');
+    const res = await load(song, again);
     if (my !== ticket) return;
-    if (!res.parsed.lines.length) return message('No lyrics found');
+    if (!res.parsed.lines.length) {
+      const why = res.why === 'off' ? 'Automatic lyrics are switched off in LIBRARY → SETTINGS.'
+        : res.why === 'offline' ? 'No internet right now. Lyrics are fetched once and then kept on this device.'
+        : `Searched for "${song.title}" by ${song.artist}. If that name is wrong, fix it in LIBRARY → ··· → EDIT NAME.`;
+      return message('No lyrics found', `<p class="why">${esc(why)}</p>` + (res.why === 'off' ? '' : '<button type="button" class="retry">SEARCH AGAIN</button>'));
+    }
     lines = res.parsed.lines; synced = res.parsed.synced;
     body.innerHTML = lines.map((l, i) => synced
       ? `<button type="button" class="line" data-i="${i}">${esc(l.text) || '·'}</button>`
@@ -32,7 +37,10 @@ export function createLyricsView({ player, load }) {
     const el = body.querySelector(`.line[data-i="${i}"]`);
     if (el) { el.classList.add('active'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   }
-  body.addEventListener('click', e => { const b = e.target.closest('.line[data-i]'); if (b) player.seek(lines[Number(b.dataset.i)].t); });
+  body.addEventListener('click', e => {
+    if (e.target.closest('.retry')) return show(player.state().song, true);
+    const b = e.target.closest('.line[data-i]'); if (b) player.seek(lines[Number(b.dataset.i)].t);
+  });
   player.on('time', ({ pos }) => update(pos));
   player.on('track', song => { if (!panel.hidden && (song ? song.id : null) !== shownFor) show(song); });
 

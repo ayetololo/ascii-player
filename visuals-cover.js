@@ -5,7 +5,7 @@ export default {
   name: 'cover',
   render(g, t, ctx) {
     const cv = ctx.cover;
-    if (!cv) return renderRose(g, t);
+    if (!cv) return renderRose(g, t, ctx);
     const { cols, rows, cw, ch, W, H, put } = g;
     const side = Math.min(W, H) * 0.84, w = Math.floor(side / cw), h = Math.floor(side / ch);
     const x0 = ((cols - w) / 2) | 0, y0 = ((rows - h) / 2) | 0, { n, data } = cv, reveal = Math.min(1, t / 1.5);

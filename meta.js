@@ -10,6 +10,15 @@ export function titleFromFilename(name) {
   return s || 'Untitled';
 }
 
+// "Artist - Title" -> { artist, title }, or null when the text is not shaped like that.
+export function splitArtistTitleText(text) {
+  let s = String(text ?? '').replace(/_/g, ' ').replace(/\s*\(\d+\)\s*$/, '').replace(/^\s*\d{1,3}\s*[-.)]\s*(?=\D)/, '');
+  const parts = s.split(/\s+[-\u2013\u2014]\s+/).map(p => p.replace(/\s+/g, ' ').trim());
+  if (parts.length < 2 || !parts[0] || !parts[1]) return null;
+  return { artist: parts[0], title: parts.slice(1).join(' - ') };
+}
+export const splitArtistTitle = fileName => splitArtistTitleText(baseName(fileName));
+
 export const songKey = f => `${f.name}|${f.size}|${f.lastModified ?? 0}`;
 
 export const normalize = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();

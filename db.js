@@ -1,6 +1,6 @@
 // IndexedDB storage: songs, audio blobs, covers, lyrics, playlists, settings.
 // The schema is versioned; app updates must never wipe it.
-const DB_NAME = 'ascii-player', DB_VERSION = 1;
+const DB_NAME = 'ascii-player', DB_VERSION = 2;
 let dbp = null;
 
 export function openDb() {
@@ -9,7 +9,7 @@ export function openDb() {
     req.onupgradeneeded = () => {
       const d = req.result;
       if (!d.objectStoreNames.contains('songs')) d.createObjectStore('songs', { keyPath: 'id' }).createIndex('key', 'key', { unique: false });
-      for (const s of ['audio', 'covers', 'lyrics', 'kv']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
+      for (const s of ['audio', 'covers', 'lyrics', 'kv', 'env']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if (!d.objectStoreNames.contains('playlists')) d.createObjectStore('playlists', { keyPath: 'id' });
     };
     req.onsuccess = () => {
@@ -46,6 +46,9 @@ export const songByKey = key => tx(['songs'], 'readonly', s => wrap(s('songs').i
 export const getAudio = id => get('audio', id);
 export const getCover = id => get('covers', id);
 export const getLyrics = id => get('lyrics', id);
+// Per-song loudness table for the visuals (see spectrum.js).
+export const getEnv = id => get('env', id);
+export const putEnv = (id, rec) => tx(['env'], 'readwrite', s => { s('env').put(rec, id); });
 export const deleteLyrics = id => tx(['lyrics'], 'readwrite', s => { s('lyrics').delete(id); });
 export const putLyrics = (id, rec) => tx(['lyrics'], 'readwrite', s => { s('lyrics').put(rec, id); });
 
@@ -63,8 +66,8 @@ export function updateSong(id, patch) {
   });
 }
 export function deleteSong(id) {
-  return tx(['songs', 'audio', 'covers', 'lyrics', 'playlists', 'kv'], 'readwrite', async s => {
-    for (const n of ['songs', 'audio', 'covers', 'lyrics']) s(n).delete(id);
+  return tx(['songs', 'audio', 'covers', 'lyrics', 'env', 'playlists', 'kv'], 'readwrite', async s => {
+    for (const n of ['songs', 'audio', 'covers', 'lyrics', 'env']) s(n).delete(id);
     const pls = await wrap(s('playlists').getAll());
     for (const p of pls) if (p.songIds.includes(id)) { p.songIds = p.songIds.filter(x => x !== id); s('playlists').put(p); }
     const liked = await wrap(s('kv').get('liked'));

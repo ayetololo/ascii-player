@@ -1,10 +1,15 @@
-// Art screen chrome: the mode menu and the now-playing line.
+// Art screen chrome: the mode menu and the now-playing panel.
 import { formatTime } from './meta.js';
+import { ICON } from './ui-icons.js';
 
-export function createArtUi({ engine, player, onMode }) {
+export function createArtUi({ engine, player, onMode, onLike }) {
   const $ = id => document.getElementById(id);
   const modeBtn = $('modeBtn'), menu = $('menu'), fill = $('fill'), track = $('track');
-  const title = $('npTitle'), time = $('time'), play = $('play');
+  const title = $('npTitle'), tPos = $('tPos'), tDur = $('tDur'), play = $('play'), like = $('npLike');
+
+  $('prev').innerHTML = ICON.prev; $('next').innerHTML = ICON.next; play.innerHTML = ICON.play; like.innerHTML = ICON.heart;
+  like.disabled = true;
+  like.addEventListener('click', () => onLike());
 
   menu.innerHTML = engine.modes().map(m => `<button type="button" role="menuitemradio" data-m="${m}">${m.toUpperCase()}</button>`).join('');
   const openMenu = o => { menu.hidden = !o; modeBtn.setAttribute('aria-expanded', String(o)); };
@@ -21,19 +26,22 @@ export function createArtUi({ engine, player, onMode }) {
   document.addEventListener('click', e => { if (!menu.contains(e.target)) openMenu(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') openMenu(false); });
 
-  player.on('track', song => {
-    title.querySelector('b').textContent = song ? song.title : '';
-    title.querySelector('span').textContent = song ? ' — ' + song.artist : '';
+  function showSong(song) {
+    title.querySelector('b').textContent = song ? song.title : 'Nothing playing';
+    title.querySelector('span').textContent = song ? song.artist : '';
     document.title = song ? `${song.title} — ASCII Player` : 'ASCII Player';
-  });
+    like.disabled = !song;
+  }
+  showSong(null);
+  player.on('track', showSong);
   player.on('time', ({ pos, dur }) => {
     const pct = dur > 0 ? Math.min(100, pos / dur * 100) : 0;
     fill.style.width = pct.toFixed(2) + '%';
     track.setAttribute('aria-valuenow', String(Math.round(pct)));
-    time.textContent = formatTime(pos) + ' / ' + formatTime(dur);
+    tPos.textContent = formatTime(pos); tDur.textContent = formatTime(dur);
   });
   player.on('playing', on => {
-    play.textContent = on ? '▮▮' : '▶';
+    play.innerHTML = on ? ICON.pause : ICON.play;
     play.setAttribute('aria-label', on ? 'Pause' : 'Play');
     engine.setEnergy(on ? 1 : 0.1);
   });
@@ -48,5 +56,8 @@ export function createArtUi({ engine, player, onMode }) {
     const { pos } = player.state();
     if (e.key === 'ArrowRight') player.seek(pos + 5); else if (e.key === 'ArrowLeft') player.seek(pos - 5);
   });
-  return { setMode };
+  return {
+    setMode,
+    setLiked(on) { like.innerHTML = on ? ICON.heartOn : ICON.heart; like.setAttribute('aria-pressed', String(!!on)); },
+  };
 }

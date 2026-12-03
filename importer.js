@@ -1,7 +1,7 @@
 // Turns picked files into library songs: duplicate check, space check,
 // "can this device play it" check, tags, cover, lyrics.
 import * as db from './db.js';
-import { titleFromFilename, songKey, baseName } from './meta.js';
+import { titleFromFilename, splitArtistTitle, songKey, baseName } from './meta.js';
 
 const LYRIC_EXT = /\.(lrc|txt)$/i;
 const HEADROOM = 20 * 1024 * 1024;
@@ -87,10 +87,12 @@ export async function importFiles(fileList, onProgress = () => {}) {
       const tags = await readTags(f);
       const cover = coverFromTags(tags);
       const trackNo = parseInt(text(String(tags.track ?? '')), 10);
+      // No tags at all: many files are named "Artist - Title".
+      const named = !text(tags.title) && !text(tags.artist) ? splitArtistTitle(f.name) : null;
       const song = {
         id: db.newId(), key,
-        title: text(tags.title) || titleFromFilename(f.name),
-        artist: text(tags.artist) || 'Unknown artist',
+        title: text(tags.title) || (named ? named.title : titleFromFilename(f.name)),
+        artist: text(tags.artist) || (named ? named.artist : 'Unknown artist'),
         album: text(tags.album) || 'Unknown album',
         track: Number.isFinite(trackNo) ? trackNo : null,
         duration, size: f.size, addedAt: Date.now(), hasCover: !!cover, lyricsMiss: 0,

@@ -4,9 +4,11 @@ import { importFiles } from './importer.js';
 import { createQueue } from './queue.js';
 import { createPlayer } from './player.js';
 import { createLevels, isIOS } from './levels.js';
+import { analyzeBlob, MAX_ANALYZE_SECONDS } from './analyze.js';
+import { levelsAt } from './spectrum.js';
 import { lyricsFor } from './lyrics.js';
 import { exportBackup, importBackup } from './backup.js';
-import { sortSongs } from './meta.js';
+import { sortSongs, splitArtistTitleText } from './meta.js';
 import { createEngine } from './visuals-engine.js';
 import rose from './visuals-rose.js';
 import signal from './visuals-signal.js';
@@ -25,15 +27,31 @@ const queue = createQueue();
 const player = createPlayer({ db, queue, audio });
 const engine = createEngine($('cv'), [rose, signal, rain, voidMode, cover]);
 const levels = createLevels(audio);
-if (levels) engine.setLevels(() => levels.get());
 
 const app = window.__app = { db, queue, player, engine, ready: false, lastReport: null, offlineReady: false };
 
-const art = createArtUi({ engine, player, onMode: m => db.kvSet('mode', m) });
-const lyricsView = createLyricsView({
-  player,
-  load: async song => lyricsFor(song, { db, online: navigator.onLine, enabled: await db.kvGet('lyricsOnline', true) }),
-});
+// ----- likes -----
+async function paintLike() { const s = player.state().song; art.setLiked(!!s && (await db.kvGet('liked', [])).includes(s.id)); }
+async function toggleLike() {
+  const s = player.state().song; if (!s) return;
+  const liked = await db.kvGet('liked', []);
+  await db.kvSet('liked', liked.includes(s.id) ? liked.filter(x => x !== s.id) : [...liked, s.id]);
+  await paintLike();
+  if (!lib.hidden) await library.reload();
+}
+const art = createArtUi({ engine, player, onMode: m => db.kvSet('mode', m), onLike: toggleLike });
+
+// ----- lyrics: looked up once per song, also quietly when a song starts, then kept for offline -----
+const lyricJobs = new Map();
+function loadLyrics(song, again = false) {
+  if (!again && lyricJobs.has(song.id)) return lyricJobs.get(song.id);
+  if (again) song.lyricsMiss = 0;
+  const job = (async () => lyricsFor(song, { db, online: navigator.onLine, enabled: await db.kvGet('lyricsOnline', true) }))();
+  lyricJobs.set(song.id, job);
+  job.catch(() => {}).then(() => { if (lyricJobs.get(song.id) === job) lyricJobs.delete(song.id); });
+  return job;
+}
+const lyricsView = createLyricsView({ player, load: loadLyrics });
 
 function playSongs(ids, index = 0) { levels?.ensure(); player.prime(); return player.playIds(ids, index); }
 app.playSongs = playSongs;
@@ -41,19 +59,31 @@ const library = createLibraryUi({
   db, queue, player,
   actions: {
     play: playSongs,
+    playList(ids, shuffle) {
+      queue.setShuffle(shuffle); db.kvSet('shuffle', shuffle);
+      return playSongs(ids, shuffle ? Math.floor(Math.random() * ids.length) : 0);
+    },
+    likesChanged: paintLike,
     async deleteSong(id) { await db.deleteSong(id); await player.removeSong(id); await refreshEmpty(); },
     // Lyrics that were looked up online belonged to the old title/artist.
-    async songEdited(id) { const l = await db.getLyrics(id); if (l && l.source === 'lrclib') await db.deleteLyrics(id); lyricsView.refresh(); },
+    async songEdited(id) {
+      const l = await db.getLyrics(id); if (l && l.source === 'lrclib') await db.deleteLyrics(id);
+      const s = player.state().song;
+      if (s && s.id === id) loadLyrics(s, true).catch(() => {});      // look again under the new name
+      lyricsView.refresh();
+    },
   },
 });
 
 // ----- screens -----
-const lib = $('library');
+const lib = $('library'), settings = $('settings');
 async function showLibrary(on) {
-  lib.hidden = !on;
+  lib.hidden = !on; settings.hidden = true;
   if (on) { lyricsView.close(); engine.stop(); await library.reload(); } else engine.start();
 }
-$('openLibrary').onclick = () => showLibrary(true);
+$('openSettings').onclick = () => { settings.hidden = false; };
+$('closeSettings').onclick = () => { settings.hidden = true; };
+$('openLibrary').onclick = () => { $('importReport').hidden = true; showLibrary(true); };
 $('closeLibrary').onclick = () => showLibrary(false);
 $('openLyrics').onclick = async () => {
   if (lyricsView.isOpen()) return lyricsView.close();
@@ -76,27 +106,66 @@ $('prev').onclick = () => player.prev();
 document.addEventListener('keydown', e => {
   if (e.key === ' ' && !/^(INPUT|BUTTON|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); $('play').click(); }
 });
+let shownId = null;
 player.on('track', async song => {
+  paintLike();
+  const id = song ? song.id : null;
+  if (id === shownId) return;                                   // the same song, only renamed
+  shownId = id;
+  prepareEnvelope(song);
+  if (song) loadLyrics(song).catch(() => {});
   engine.setCover(song && song.hasCover ? await db.getCover(song.id) : null);
 });
 
-// ----- shuffle / repeat / lyrics switch -----
-const shuffleBtn = $('shuffleBtn'), repeatBtn = $('repeatBtn'), REPEATS = ['off', 'all', 'one'];
-function paintToggles() {
-  const st = queue.state();
-  shuffleBtn.textContent = 'SHUFFLE ' + (st.shuffle ? 'ON' : 'OFF'); shuffleBtn.setAttribute('aria-pressed', String(st.shuffle));
-  repeatBtn.textContent = 'REPEAT ' + st.repeat.toUpperCase(); repeatBtn.setAttribute('aria-pressed', String(st.repeat !== 'off'));
+// ----- the visuals follow the real music -----
+// Each song is measured once (a table of loudness per pitch range over time) and the table is kept.
+let env = null, envJob = 0, measure = true;
+const lvOut = new Float32Array(24);
+engine.setLevels(() => {
+  const st = player.state();
+  if (!st.playing) return null;
+  if (env) return levelsAt(env, st.pos, lvOut);
+  return levels ? levels.get() : null;
+});
+async function prepareEnvelope(song) {
+  const my = ++envJob;
+  env = null;
+  if (!song) return;
+  try {
+    const saved = await db.getEnv(song.id);
+    if (my !== envJob) return;
+    if (saved) { env = saved; return; }
+    if (!measure || !song.duration || song.duration > MAX_ANALYZE_SECONDS) return;
+    await new Promise(r => setTimeout(r, 1500));                // let playback settle first
+    if (my !== envJob || document.hidden) return;
+    const blob = await db.getAudio(song.id);
+    if (!blob || my !== envJob) return;
+    // If the phone ever closes the app while a song is being measured (not enough memory),
+    // the next start sees this mark; after two such starts, measuring stays off.
+    await db.kvSet('measuring', (await db.kvGet('measuring', 0)) + 1);
+    const made = await analyzeBlob(blob, { shouldStop: () => my !== envJob });
+    await db.kvSet('measuring', 0);
+    if (!made) return;
+    await db.putEnv(song.id, made);
+    if (my === envJob) env = made;
+  } catch (e) { console.warn('could not measure this song', e); }
 }
-shuffleBtn.onclick = () => { queue.setShuffle(!queue.state().shuffle); db.kvSet('shuffle', queue.state().shuffle); paintToggles(); library.render(); player.queueChanged(); };
-repeatBtn.onclick = () => { queue.setRepeat(REPEATS[(REPEATS.indexOf(queue.state().repeat) + 1) % 3]); db.kvSet('repeat', queue.state().repeat); paintToggles(); player.queueChanged(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !env) prepareEnvelope(player.state().song); });
+
+// ----- settings -----
+const repeatBtn = $('repeatBtn'), REPEATS = ['off', 'all', 'one'], REPEAT_TEXT = { off: 'STOP', all: 'START AGAIN', one: 'REPEAT ONE SONG' };
+function paintRepeat() { const r = queue.state().repeat; repeatBtn.textContent = REPEAT_TEXT[r]; repeatBtn.setAttribute('aria-pressed', String(r !== 'off')); }
+repeatBtn.onclick = () => { queue.setRepeat(REPEATS[(REPEATS.indexOf(queue.state().repeat) + 1) % 3]); db.kvSet('repeat', queue.state().repeat); paintRepeat(); player.queueChanged(); };
 $('lyricsOnline').onchange = e => db.kvSet('lyricsOnline', e.target.checked);
 
 // ----- adding songs -----
 const report = $('importReport');
+let importing = false;
 async function runImport(files) {
   if (!files.length) return;
+  importing = true;
   await showLibrary(true);
-  report.hidden = false;
+  report.hidden = false; report.textContent = 'Reading files…';
   const r = await importFiles(files, (i, n, name) => { report.innerHTML = n ? `Adding ${Math.min(i + 1, n)} of ${n}… <b>${esc(name)}</b>` : ''; });
   const parts = [`<b>${r.added.length} added</b>`];
   if (r.duplicates.length) parts.push(`${r.duplicates.length} already in library`);
@@ -110,13 +179,14 @@ async function runImport(files) {
   }
   report.innerHTML = html;
   await library.reload(); await refreshEmpty();
+  importing = false;
   app.lastReport = r;
 }
 for (const id of ['filePick', 'folderPick']) $(id).addEventListener('change', async e => { const files = [...e.target.files]; e.target.value = ''; await runImport(files); });
 // iPhone greys out file types it does not know (such as .lrc) when a filter is set, so no filter there.
 if (isIOS()) $('filePick').removeAttribute('accept');
 $('addSongs').onclick = $('emptyAdd').onclick = () => $('filePick').click();
-if (!isIOS() && 'webkitdirectory' in HTMLInputElement.prototype) { $('addFolder').hidden = false; $('addFolder').onclick = () => $('folderPick').click(); }
+if (!isIOS() && 'webkitdirectory' in HTMLInputElement.prototype) { $('folderRow').hidden = false; $('addFolder').onclick = () => $('folderPick').click(); }
 
 // ----- backup of playlists and likes -----
 const backupReport = $('backupReport');
@@ -163,7 +233,15 @@ $('backupPick').addEventListener('change', async e => {
     queue.setShuffle(await db.kvGet('shuffle', false));
     queue.setRepeat(await db.kvGet('repeat', 'off'));
     $('lyricsOnline').checked = await db.kvGet('lyricsOnline', true);
-    paintToggles();
+    paintRepeat();
+    measure = (await db.kvGet('measuring', 0)) < 2;
+    if (!(await db.kvGet('namesSplit', false))) {               // once: songs added before file names were understood
+      for (const s of await db.allSongs()) {
+        const named = s.artist === 'Unknown artist' ? splitArtistTitleText(s.title) : null;
+        if (named) await db.updateSong(s.id, { title: named.title, artist: named.artist, lyricsMiss: 0 });
+      }
+      await db.kvSet('namesSplit', true);
+    }
     await refreshEmpty();
   } catch (e) {
     console.error(e);
@@ -173,6 +251,9 @@ $('backupPick').addEventListener('change', async e => {
   engine.start();
   app.ready = true;
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    // A newer version just took over: show it straight away, unless music is playing.
+    const hadOne = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne && !player.state().song && !importing) location.reload(); });
     try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; app.offlineReady = true; } catch (e) { console.warn('offline mode unavailable', e); }
   }
 })();
