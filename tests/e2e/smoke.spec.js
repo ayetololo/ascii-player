@@ -301,6 +301,11 @@ const sections = {
     assert.ok(await page.locator('#npLike').isDisabled(), 'nothing to like yet');
     // when the browser says the app can be installed, the app offers its own button for it
     await page.click('#closeLibrary');
+    await page.click('#openLibrary'); await page.click('#openSettings');
+    assert.match(await page.textContent('#installRow'), /INSTALL APP/);
+    await page.click('#installApp2');                             // the same button also lives in the settings
+    assert.ok(await page.locator('#installHelp').isVisible());
+    await page.click('#closeInstall'); await page.click('#closeSettings'); await page.click('#closeLibrary');
     await page.click('#installApp');                              // in a browser tab: explains how to install
     assert.match(await page.textContent('#installHelp'), /Add to Home Screen/);
     await page.click('#closeInstall');

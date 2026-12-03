@@ -1,6 +1,6 @@
 // Offline shell. Bump CACHE whenever any listed file changes, or installed
 // apps keep running the old files. The library (IndexedDB) is never touched here.
-const CACHE = 'ascii-player-v5';
+const CACHE = 'ascii-player-v6';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/analyze.js', 'js/app.js', 'js/backup.js', 'js/db.js', 'js/importer.js', 'js/levels.js', 'js/lrc.js', 'js/lyrics.js',

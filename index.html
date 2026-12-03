@@ -20,7 +20,7 @@
     <canvas id="cv" aria-label="Animated ASCII art"></canvas>
     <div class="top">
       <button type="button" id="openLibrary">LIBRARY</button>
-      <button type="button" id="installApp" hidden>GET THE APP</button>
+      <button type="button" id="installApp" hidden>INSTALL APP</button>
       <div class="mode">
         <button type="button" id="modeBtn" aria-haspopup="true" aria-expanded="false">ROSE ▾</button>
         <div id="menu" role="menu" hidden></div>
@@ -59,7 +59,7 @@
       <div id="spList" hidden></div>
     </section>
     <section id="installHelp" class="help" hidden aria-label="How to install">
-      <div class="bar"><span>GET THE APP</span><button type="button" id="closeInstall">CLOSE</button></div>
+      <div class="bar"><span>INSTALL APP</span><button type="button" id="closeInstall">CLOSE</button></div>
       <p class="lead">Right now this is running inside the browser. Installed, it gets its own icon, fills the screen and works without internet.</p>
       <div id="helpPhone">
         <h2>ON IPHONE</h2>
@@ -96,6 +96,10 @@
     <div id="note" role="status" hidden></div>
     <section id="settings" hidden aria-label="Settings">
       <div class="bar"><span>SETTINGS</span><button type="button" id="closeSettings">CLOSE</button></div>
+      <div class="set" id="installRow" hidden>
+        <span>Install on this device<small>Own icon, full screen, works without internet</small></span>
+        <button type="button" id="installApp2">INSTALL APP</button>
+      </div>
       <div class="set">
         <span>When the list ends</span>
         <button type="button" id="repeatBtn">REPEAT OFF</button>

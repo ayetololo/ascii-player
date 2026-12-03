@@ -141,17 +141,18 @@ async function refreshEmpty() { $('empty').hidden = (await db.allSongs()).length
 // otherwise it explains the steps.
 let installOffer = null;
 const installed = () => navigator.standalone === true || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
-$('installApp').hidden = installed();
+$('installApp').hidden = $('installRow').hidden = installed();
 if (!isIOS()) $('helpPhone').before($('helpPc'));              // show the steps for this device first
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installOffer = e; });
-window.addEventListener('appinstalled', () => { installOffer = null; $('installApp').hidden = true; });
+window.addEventListener('appinstalled', () => { installOffer = null; $('installApp').hidden = $('installRow').hidden = true; });
 $('installApp').onclick = async () => {
   const offer = installOffer;
   if (!offer) { $('installHelp').hidden = false; return; }
   installOffer = null;
-  try { await offer.prompt(); await offer.userChoice; } catch { /* closed without choosing */ }
-  $('installApp').hidden = true;
+  try { await offer.prompt(); const choice = await offer.userChoice; if (choice && choice.outcome === 'accepted') $('installApp').hidden = $('installRow').hidden = true; }
+  catch { /* closed without choosing */ }
 };
+$('installApp2').onclick = () => $('installApp').onclick();
 $('closeInstall').onclick = () => { $('installHelp').hidden = true; };
 
 // ----- spotify -----
