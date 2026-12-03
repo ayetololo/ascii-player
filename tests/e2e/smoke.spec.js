@@ -1,0 +1,254 @@
+// Browser smoke test. Run: node tests/e2e/smoke.spec.js [section...]
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { serve } from './serve.js';
+import { wav, makeFixtures } from './fixtures.js';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const fx = makeFixtures({
+  'a.wav': wav(1.5, 440),
+  '03 - My_Song (1).wav': wav(1.5, 660),
+  'c.wav': wav(1.5, 880),
+  'notes.pdf': Buffer.from('%PDF-1.4 not audio at all'),
+  'a.lrc': '[00:00.00]first line\n[00:00.60]second line\n[00:01.20]third line\n',
+  'foreign.json': '{"hello":"world"}',
+});
+
+const server = await serve(root);
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+const errors = [];
+
+async function fresh({ lrclib = 'abort' } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1100, height: 720 }, acceptDownloads: true });
+  const page = await context.newPage();
+  page.on('pageerror', e => errors.push(e.message));
+  const calls = [];
+  await context.route('https://lrclib.net/**', route => {
+    calls.push(route.request().url());
+    if (lrclib === 'abort') return route.abort();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(lrclib) });
+  });
+  await page.goto(server.url);
+  await page.waitForFunction(() => window.__app && window.__app.ready);
+  return { context, page, calls };
+}
+async function importFiles(page, names) {
+  await page.evaluate(() => { window.__app.lastReport = null; });
+  await page.setInputFiles('#filePick', names.map(n => fx[n]));
+  await page.waitForFunction(() => window.__app.lastReport);
+  return page.evaluate(() => { const r = window.__app.lastReport; return { added: r.added.map(s => s.title), duplicates: r.duplicates, failed: r.failed, lyricsAttached: r.lyricsAttached }; });
+}
+const songs = page => page.evaluate(() => window.__app.db.allSongs());
+const pstate = page => page.evaluate(() => { const s = window.__app.player.state(); return { title: s.song && s.song.title, playing: s.playing, pos: s.pos }; });
+const openLib = async page => { if (await page.locator('#library').isHidden()) await page.click('#openLibrary'); };
+
+const sections = {
+  async import() {
+    const { page, context } = await fresh();
+    const r = await importFiles(page, ['a.wav', '03 - My_Song (1).wav', 'notes.pdf']);
+    assert.deepEqual(r.added.sort(), ['My Song', 'a']);
+    assert.equal(r.failed.length, 1);
+    assert.equal(r.failed[0].name, 'notes.pdf');
+    const list = await songs(page);
+    assert.equal(list.find(s => s.title === 'My Song').artist, 'Unknown artist');
+    assert.ok(list[0].duration > 1 && list[0].duration < 2);
+    assert.match(await page.textContent('#importReport'), /notes\.pdf/);
+    const again = await importFiles(page, ['a.wav']);
+    assert.deepEqual(again.duplicates, ['a.wav']);
+    assert.equal(again.added.length, 0);
+    await page.reload();
+    await page.waitForFunction(() => window.__app && window.__app.ready);
+    assert.equal((await songs(page)).length, 2);
+    await context.close();
+  },
+
+  async player() {
+    const { page, context } = await fresh();
+    assert.ok(await page.locator('#empty').isVisible(), 'empty state shown');
+    await importFiles(page, ['a.wav', 'c.wav']);
+    assert.ok(await page.locator('#empty').isHidden());
+    await page.click('#closeLibrary').catch(() => {});
+    await page.click('#play');
+    await page.waitForFunction(() => window.__app.player.state().playing && window.__app.player.state().pos > 0.2);
+    assert.equal((await pstate(page)).title, 'a');
+    assert.match(await page.textContent('#npTitle'), /a/);
+    await page.click('#next');
+    await page.waitForFunction(() => window.__app.player.state().song.title === 'c');
+    await page.waitForFunction(() => !window.__app.player.state().playing, null, { timeout: 8000 });
+    // every mode draws something, and the choice survives a reload
+    for (const m of ['rose', 'signal', 'rain', 'void', 'cover']) {
+      await page.click('#modeBtn'); await page.click(`#menu button[data-m=${m}]`);
+      await page.waitForTimeout(700);
+      const lit = await page.evaluate(() => {
+        const c = document.getElementById('cv'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++; return n;
+      });
+      assert.ok(lit > 200, `mode ${m} draws (${lit})`);
+    }
+    await page.click('#modeBtn'); await page.click('#menu button[data-m=rain]');
+    await page.waitForFunction(async () => (await window.__app.db.kvGet('mode')) === 'rain');
+    await page.reload();
+    await page.waitForFunction(() => window.__app && window.__app.ready);
+    assert.match(await page.textContent('#modeBtn'), /RAIN/);
+    await context.close();
+  },
+
+  async library() {
+    const { page, context } = await fresh();
+    await importFiles(page, ['a.wav', '03 - My_Song (1).wav', 'c.wav']);
+    await openLib(page);
+    await page.click('[data-tab=songs]');
+    assert.equal(await page.locator('.row[data-id]').count(), 3);
+    await page.fill('#search', 'my so');
+    assert.equal(await page.locator('.row[data-id]').count(), 1);
+    await page.fill('#search', '');
+    const ids = Object.fromEntries((await songs(page)).map(s => [s.title, s.id]));
+    // playlist
+    await page.click('[data-tab=playlists]');
+    await page.fill('#newPlaylist', 'Mix'); await page.press('#newPlaylist', 'Enter');
+    await page.click('[data-tab=songs]');
+    await page.click(`.row[data-id="${ids.a}"] [data-act=more]`);
+    await page.click('.rowmenu [data-act=addto]');
+    await page.click(`.row[data-id="${ids.a}"] [data-act=like]`);
+    let pls = await page.evaluate(() => window.__app.db.playlists());
+    assert.deepEqual(pls[0].songIds, [ids.a]);
+    await page.click('[data-tab=liked]');
+    assert.equal(await page.locator('.row[data-id]').count(), 1);
+    // edit
+    await page.click('[data-tab=songs]');
+    await page.click(`.row[data-id="${ids.c}"] [data-act=more]`);
+    await page.click('.rowmenu [data-act=edit]');
+    await page.fill('.rowmenu [name=title]', 'Renamed');
+    await page.click('.rowmenu [data-act=edit-save]');
+    // play the list, then delete the playing song
+    await page.click(`.row[data-id="${ids.a}"] .rowmain`);
+    await page.waitForFunction(() => window.__app.player.state().playing);
+    assert.equal((await pstate(page)).title, 'a');
+    await page.click(`.row[data-id="${ids.a}"] [data-act=more]`);
+    await page.click('.rowmenu [data-act=delete]');
+    await page.click('.rowmenu [data-act=delete-yes]');
+    await page.waitForFunction(() => { const s = window.__app.player.state().song; return s && s.title !== 'a'; });
+    pls = await page.evaluate(() => window.__app.db.playlists());
+    assert.deepEqual(pls[0].songIds, []);
+    assert.deepEqual(await page.evaluate(() => window.__app.db.kvGet('liked', [])), []);
+    assert.equal(await page.evaluate(() => window.__app.queue.state().ids.length), 2);
+    await page.reload();
+    await page.waitForFunction(() => window.__app && window.__app.ready);
+    const after = await songs(page);
+    assert.deepEqual(after.map(s => s.title).sort(), ['My Song', 'Renamed']);
+    await openLib(page);
+    await page.waitForFunction(() => /2 songs/.test(document.querySelector('#libStats').textContent));
+    await context.close();
+  },
+
+  async lyrics() {
+    // sidecar .lrc file
+    let { page, context, calls } = await fresh();
+    const r = await importFiles(page, ['a.wav', 'a.lrc', 'c.wav']);
+    assert.equal(r.lyricsAttached, 1);
+    await openLib(page);
+    const ids = Object.fromEntries((await songs(page)).map(s => [s.title, s.id]));
+    await page.click(`.row[data-id="${ids.a}"] .rowmain`);
+    await page.click('#openLyrics');
+    await page.waitForSelector('#lyrics .line');
+    assert.equal(await page.locator('#lyrics .line').count(), 3);
+    await page.waitForFunction(() => { const a = document.querySelector('#lyrics .line.active'); return a && /second|third/.test(a.textContent); });
+    assert.equal(calls.length, 0, 'file lyrics need no lookup');
+    // lookup fails -> "No lyrics found", playback goes on
+    await page.evaluate(id => window.__app.playSongs([id], 0), ids.c);
+    await page.waitForSelector('#lyrics .none');
+    assert.match(await page.textContent('#lyrics .none'), /No lyrics found/);
+    assert.ok((await pstate(page)).playing || (await pstate(page)).pos > 0);
+    assert.ok(calls.length >= 1);
+    await context.close();
+    // lookup succeeds -> shown and cached
+    ({ page, context, calls } = await fresh({ lrclib: { syncedLyrics: '[00:00.00]from the net\n[00:01.00]line two', plainLyrics: 'x' } }));
+    await importFiles(page, ['c.wav']);
+    const id = (await songs(page))[0].id;
+    await page.evaluate(i => window.__app.playSongs([i], 0), id);
+    await page.click('#openLyrics');
+    await page.waitForFunction(() => /from the net/.test(document.querySelector('#lyrics').textContent));
+    const n = calls.length;
+    await page.click('#closeLyrics'); await page.click('#openLyrics');
+    await page.waitForFunction(() => /from the net/.test(document.querySelector('#lyrics').textContent));
+    assert.equal(calls.length, n, 'cached, no second request');
+    // switch off -> no request at all
+    await context.close();
+    ({ page, context, calls } = await fresh());
+    await importFiles(page, ['c.wav']);
+    await openLib(page);
+    await page.uncheck('#lyricsOnline');
+    await page.evaluate(async () => window.__app.playSongs([(await window.__app.db.allSongs())[0].id], 0));
+    await page.click('#openLyrics');
+    await page.waitForSelector('#lyrics .none');
+    assert.equal(calls.length, 0);
+    await context.close();
+  },
+
+  async backup() {
+    const a = await fresh();
+    await importFiles(a.page, ['a.wav', 'c.wav']);
+    await openLib(a.page);
+    const ids = Object.fromEntries((await songs(a.page)).map(s => [s.title, s.id]));
+    await a.page.click('[data-tab=playlists]');
+    await a.page.fill('#newPlaylist', 'Mix'); await a.page.press('#newPlaylist', 'Enter');
+    await a.page.click('[data-tab=songs]');
+    await a.page.click(`.row[data-id="${ids.c}"] [data-act=more]`);
+    await a.page.click('.rowmenu [data-act=addto]');
+    await a.page.click(`.row[data-id="${ids.a}"] [data-act=like]`);
+    const [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.click('#exportBackup')]);
+    const file = path.join(path.dirname(fx['a.wav']), 'backup.json');
+    await dl.saveAs(file);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).app, 'ascii-player');
+    await a.context.close();
+
+    const b = await fresh();
+    await importFiles(b.page, ['a.wav']);            // c.wav is not on this device
+    await openLib(b.page);
+    await b.page.setInputFiles('#backupPick', file);
+    await b.page.waitForFunction(() => /1 playlist/.test(document.querySelector('#backupReport').textContent));
+    assert.match(await b.page.textContent('#backupReport'), /1 liked/);
+    assert.match(await b.page.textContent('#backupReport'), /1 song.* not on this device/);
+    const pls = await b.page.evaluate(() => window.__app.db.playlists());
+    assert.equal(pls[0].name, 'Mix');
+    assert.equal((await b.page.evaluate(() => window.__app.db.kvGet('liked', []))).length, 1);
+    await b.page.setInputFiles('#backupPick', fx['foreign.json']);
+    await b.page.waitForFunction(() => /Not an ASCII Player backup/.test(document.querySelector('#backupReport').textContent));
+    await b.context.close();
+  },
+
+  async offline() {
+    const { page, context } = await fresh();
+    await importFiles(page, ['a.wav']);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => window.__app.offlineReady === true, null, { timeout: 15000 });
+    await context.setOffline(true);
+    await page.reload();
+    await page.waitForFunction(() => window.__app && window.__app.ready);
+    assert.equal((await songs(page)).length, 1);
+    await page.click('#play');
+    await page.waitForFunction(() => window.__app.player.state().pos > 0.2);
+    await context.close();
+  },
+};
+
+const want = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(sections);
+let failed = 0;
+for (const name of want) {
+  const before = errors.length;
+  try {
+    await sections[name]();
+    assert.deepEqual(errors.slice(before), [], 'no page errors');
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 6).join('\n     ')}`);
+  }
+}
+await browser.close(); server.close();
+console.log(failed ? `${failed} section(s) failed` : 'all sections passed');
+process.exit(failed ? 1 : 0);
