@@ -1,0 +1,20 @@
+// Checks the single-folder copy: loads, imports a song, plays it, and still works offline.
+import { createRequire } from 'node:module';
+const root = new URL('../..', import.meta.url).pathname.replace(/\/$/, '');
+const { serve } = await import(root + '/tests/e2e/serve.js');
+const { wav, makeFixtures } = await import(root + '/tests/e2e/fixtures.js');
+const { chromium } = createRequire(import.meta.url)('playwright');
+const fx = makeFixtures({ 'a.wav': wav(1.5, 440) });
+const s = await serve(process.argv[2]);
+const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+const ctx = await b.newContext(); const p = await ctx.newPage();
+const errors = []; p.on('pageerror', e => errors.push(e.message));
+const failed = []; p.on('response', r => { if (r.status() >= 400) failed.push(r.url()); });
+await p.goto(s.url); await p.waitForFunction(() => window.__app?.ready);
+await p.setInputFiles('#filePick', fx['a.wav']); await p.waitForFunction(() => window.__app.lastReport);
+console.log('added', await p.evaluate(() => window.__app.lastReport.added.length));
+await p.waitForFunction(() => window.__app.offlineReady === true, null, { timeout: 15000 });
+await ctx.setOffline(true); await p.reload(); await p.waitForFunction(() => window.__app?.ready);
+await p.click('#play'); await p.waitForFunction(() => window.__app.player.state().pos > 0.2);
+console.log('plays offline: yes'); console.log('page errors:', errors.length, 'failed requests:', failed.length, failed.join(' '));
+await b.close(); s.close();

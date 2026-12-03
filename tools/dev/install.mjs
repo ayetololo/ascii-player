@@ -1,0 +1,10 @@
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const b = await chromium.launch(); const ctx = await b.newContext(); const p = await ctx.newPage();
+await p.goto(process.argv[2]); await p.waitForFunction(() => window.__app?.ready); await p.waitForTimeout(4000);
+const cdp = await ctx.newCDPSession(p);
+const m = await cdp.send('Page.getAppManifest');
+console.log('manifest url:', m.url, '| errors:', JSON.stringify(m.errors));
+console.log('installability errors:', JSON.stringify((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors));
+console.log('sw controls page:', await p.evaluate(() => !!navigator.serviceWorker.controller));
+await b.close();
