@@ -47,11 +47,11 @@ svg { display: block; fill: currentColor; }
 #empty p { margin: 0 0 10px; color: var(--dim); letter-spacing: .14em; }
 #empty button { border-color: var(--red); color: var(--red); padding: 14px 22px; font-size: 14px; }
 
-#lyrics, #library, #settings, #installHelp {
+#lyrics, #library, #settings, .help {
   position: absolute; inset: 0; background: var(--bg); display: flex; flex-direction: column;
   padding: calc(env(safe-area-inset-top, 0px) + 10px) var(--gr) 0 var(--gl);
 }
-#library, #settings, #installHelp { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#library, #settings, .help { overflow-y: auto; -webkit-overflow-scrolling: touch; }
 #lyrics { background: rgba(4, 4, 5, .9); }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 12px; letter-spacing: .16em; color: var(--dim); font-size: 12px; }
 .bar button { color: var(--fg); }
@@ -76,7 +76,7 @@ svg { display: block; fill: currentColor; }
 #playAll { border-color: var(--red); color: var(--red); }
 #shuffleAll[aria-pressed="true"] { border-color: var(--red); color: var(--red); }
 #listCount { margin-left: auto; color: var(--dim); font-size: 12px; }
-#list { flex: 1 0 auto; min-height: 40vh; padding-bottom: 24px; }
+#list, #spList { flex: 1 0 auto; min-height: 40vh; padding-bottom: 24px; }
 .row { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); }
 .row.current .t { color: var(--red); }
 .row.current .t::before { content: "> "; }
@@ -104,12 +104,13 @@ svg { display: block; fill: currentColor; }
 .report b { color: var(--fg); font-weight: 400; }
 .report .bad { color: var(--red); }
 
-#installHelp { z-index: 2; -webkit-user-select: text; user-select: text; }
-#installHelp h2 { font-size: 12px; letter-spacing: .16em; color: var(--red); margin: 18px 0 6px; font-weight: 400; }
-#installHelp ol { margin: 0; padding-left: 22px; }
-#installHelp li { padding: 5px 0; }
-#installHelp .lead, #installHelp .note { color: var(--dim); margin: 0 0 4px; }
-#installHelp .note { font-size: 12px; margin-top: 6px; }
+#spotifyHelp { z-index: 3; }
+.help { z-index: 2; -webkit-user-select: text; user-select: text; }
+.help h2 { font-size: 12px; letter-spacing: .16em; color: var(--red); margin: 18px 0 6px; font-weight: 400; }
+.help ol { margin: 0; padding-left: 22px; }
+.help li { padding: 5px 0; }
+.help .lead, .help .note { color: var(--dim); margin: 0 0 4px; }
+.help .note { font-size: 12px; margin-top: 6px; }
 .set { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .set small { display: block; color: var(--dim); font-size: 12px; }
 .set .pair { display: flex; gap: 8px; flex: none; }
@@ -141,7 +142,7 @@ svg { display: block; fill: currentColor; }
 #npLike:disabled { opacity: .35; }
 
 @media (min-width: 760px) {
-  #library, #settings, #installHelp { padding-left: max(var(--gl), calc(50% - 380px)); padding-right: max(var(--gr), calc(50% - 380px)); }
+  #library, #settings, .help { padding-left: max(var(--gl), calc(50% - 380px)); padding-right: max(var(--gr), calc(50% - 380px)); }
   .np { flex-direction: row; align-items: center; gap: 24px; }
   .meta { flex: 1; }
   .ctl { gap: 10px; flex: none; }
@@ -159,3 +160,10 @@ svg { display: block; fill: currentColor; }
   .ctl button { width: 46px; height: 46px; }
   #play { width: 52px; height: 52px; }
 }
+
+/* spotify */
+.sec { font-size: 12px; letter-spacing: .16em; color: var(--dim); font-weight: 400; margin: 14px 0 0; }
+#spClientId { width: 100%; background: var(--panel); border: 1px solid var(--line); padding: 12px; margin-top: 10px; font-size: 16px; border-radius: 0; flex: none; }
+#spStatus.ok { color: var(--fg); }
+#npLink { display: inline-block; color: var(--dim); font-size: 11px; letter-spacing: .12em; text-decoration: none; padding: 2px 0; }
+#note { position: absolute; left: var(--gl); right: var(--gr); bottom: 10px; z-index: 5; background: var(--panel); border: 1px solid var(--red); padding: 10px 12px; font-size: 12px; -webkit-user-select: text; user-select: text; }
