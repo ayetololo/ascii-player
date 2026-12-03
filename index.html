@@ -20,6 +20,7 @@
     <canvas id="cv" aria-label="Animated ASCII art"></canvas>
     <div class="top">
       <button type="button" id="openLibrary">LIBRARY</button>
+      <button type="button" id="installApp" hidden>GET THE APP</button>
       <div class="mode">
         <button type="button" id="modeBtn" aria-haspopup="true" aria-expanded="false">ROSE ▾</button>
         <div id="menu" role="menu" hidden></div>
@@ -54,6 +55,29 @@
         <span id="listCount"></span>
       </div>
       <div id="list"></div>
+    </section>
+    <section id="installHelp" hidden aria-label="How to install">
+      <div class="bar"><span>GET THE APP</span><button type="button" id="closeInstall">CLOSE</button></div>
+      <p class="lead">Right now this is running inside the browser. Installed, it gets its own icon, fills the screen and works without internet.</p>
+      <div id="helpPhone">
+        <h2>ON IPHONE</h2>
+        <ol>
+          <li>Open this page in <b>Safari</b> (not inside another app).</li>
+          <li>Tap the <b>Share</b> button: a square with an arrow pointing up. On newer iPhones it is behind the <b>···</b> button.</li>
+          <li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+          <li>Close Safari. Open <b>ASCII Player</b> from the home screen and add your songs there.</li>
+        </ol>
+        <p class="note">Songs added here in the browser do not move over. Add them in the installed app.</p>
+      </div>
+      <div id="helpPc">
+        <h2>ON A COMPUTER</h2>
+        <ol>
+          <li><b>Edge:</b> the <b>···</b> button at the top right, then <b>Apps</b>, then <b>Install this site as an app</b>.</li>
+          <li><b>Chrome:</b> the <b>⋮</b> button at the top right, then <b>Cast, save and share</b>, then <b>Install page as app</b>.</li>
+          <li>Or look for a small install symbol at the right end of the address bar.</li>
+        </ol>
+        <p class="note">Firefox cannot install apps like this one.</p>
+      </div>
     </section>
     <section id="settings" hidden aria-label="Settings">
       <div class="bar"><span>SETTINGS</span><button type="button" id="closeSettings">CLOSE</button></div>

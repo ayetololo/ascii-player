@@ -81,7 +81,7 @@ const sections = {
     await page.waitForFunction(() => window.__app.player.state().song.title === 'c');
     await page.waitForFunction(() => !window.__app.player.state().playing, null, { timeout: 8000 });
     // every mode draws something, and the choice survives a reload
-    for (const m of ['rose', 'signal', 'rain', 'void', 'cover']) {
+    for (const m of ['rose', 'signal', 'horizon', 'rain', 'void', 'cover']) {
       await page.click('#modeBtn'); await page.click(`#menu button[data-m=${m}]`);
       await page.waitForTimeout(700);
       const lit = await page.evaluate(() => {
@@ -299,6 +299,16 @@ const sections = {
       assert.ok(box.width >= 56 && box.height >= 56, `${id} is big enough to hit (${box.width}x${box.height})`);
     }
     assert.ok(await page.locator('#npLike').isDisabled(), 'nothing to like yet');
+    // when the browser says the app can be installed, the app offers its own button for it
+    await page.click('#closeLibrary');
+    await page.click('#installApp');                              // in a browser tab: explains how to install
+    assert.match(await page.textContent('#installHelp'), /Add to Home Screen/);
+    await page.click('#closeInstall');
+    assert.ok(await page.locator('#installHelp').isHidden());
+    await page.evaluate(() => window.dispatchEvent(Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt() { window.__prompted = true; return Promise.resolve(); }, userChoice: Promise.resolve({ outcome: 'accepted' }) })));
+    await page.click('#installApp');
+    await page.waitForFunction(() => window.__prompted === true && document.getElementById('installApp').hidden);
+    await page.click('#openLibrary');
     // shuffle, then play in order
     await page.click('#shuffleAll');
     await page.waitForFunction(() => window.__app.player.state().song);
