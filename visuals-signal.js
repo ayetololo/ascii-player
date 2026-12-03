@@ -1,132 +1,76 @@
-// The music as a place: a striped red sun with a spectrum corona, and the last
-// seconds of sound rising as mountains on both sides of a road that runs to it.
-import { RN, G, TINT, hash, smooth } from './visuals-engine.js';
+// Mirrored spectrum: bass in the middle, treble at the edges, a reflection below.
+// Red caps ride on the bars and fall slowly; hard hits throw sparks.
+import { RN, G, TINT, hash } from './visuals-engine.js';
 
-const B = 32, HIST = 72, STEP = 0.05, ZN = 0.9, ZF = 13, NZ = 76, ROAD = 0.3, GX = 0.3;
-const SPEED = (ZF - ZN) / (HIST * STEP);                     // world units per second
-const cur = new Float32Array(B);
-const zs = Float32Array.from({ length: NZ }, (_, i) => ZN * Math.pow(ZF / ZN, i / (NZ - 1)));
-const slab = new Float32Array(NZ * B), hPrev = new Float32Array(NZ), zline = new Uint8Array(NZ);
-let hist = [], pushT = 0, lastT = Infinity;
+let n = 0, val = new Float32Array(0), cap = new Float32Array(0), capV = new Float32Array(0), lastT = Infinity;
+const sparks = [];
 
-function readBands(ctx, t) {
+function level(ctx, c, t) {                                  // c: 0 in the middle .. 1 at the edge
   const lv = ctx.lv;
-  for (let i = 0; i < B; i++) {
-    let v;
-    if (lv && lv.length) v = lv[Math.min(lv.length - 1, Math.floor(i / B * lv.length * 0.92))];
-    else {                                                   // nothing playing or not analysed yet: a calm idle pattern
-      const beat = Math.pow(Math.max(0, Math.sin(t * 6.2)), 6);
-      const w = Math.abs(Math.sin(i * 0.61 + t * 2.1) * Math.sin(i * 0.23 - t * 1.3)) * 0.7 + Math.abs(Math.cos(i * 0.11 + t * 0.7)) * 0.3;
-      v = Math.exp(-i / B * 1.6) * ctx.energy * (0.15 + 0.6 * w + 0.25 * beat);
-    }
-    cur[i] += (v - cur[i]) * 0.5;
+  if (lv && lv.length) {
+    const p = Math.min(lv.length - 1, c * lv.length * 0.85), i = Math.floor(p), j = Math.min(lv.length - 1, i + 1), w = p - i;
+    return 0.02 + 0.96 * (lv[i] * (1 - w) + lv[j] * w);
   }
+  const beat = Math.pow(Math.max(0, Math.sin(t * 6.2)), 6), x = c * 60;         // nothing playing: a calm idle pattern
+  const w = Math.abs(Math.sin(x * 0.31 + t * 2.1) * Math.sin(x * 0.09 - t * 1.3)) * 0.7 + Math.abs(Math.cos(x * 0.04 + t * 0.7)) * 0.3;
+  return Math.exp(-c * c * 4.4) * (0.03 + ctx.energy * (0.18 + 0.65 * w + 0.17 * beat));
 }
-const at = (arr, o, p) => { const i = Math.floor(p), j = Math.min(B - 1, i + 1), w = p - i; return arr[o + i] * (1 - w) + arr[o + j] * w; };
 
 export default {
   name: 'signal',
   render(g, t, ctx) {
-    const { cols, rows, cw, ch, W, H, bright, glyph, tint, put } = g;
-    if (t < lastT) { hist = []; pushT = t; cur.fill(0); }          // the mode was (re)opened
+    const { cols, rows, put } = g;
+    const BW = cols > 150 ? 3 : 2, STEP = BW + 1, bars = Math.floor((cols + 1) / STEP), x0 = Math.floor((cols - (bars * STEP - 1)) / 2);
+    if (bars !== n) { n = bars; val = new Float32Array(n); cap = new Float32Array(n); capV = new Float32Array(n); sparks.length = 0; }
+    let dt = t - lastT; if (!(dt > 0) || dt > 0.1) dt = t < lastT ? 0 : 0.016;
+    if (t < lastT) { val.fill(0); cap.fill(0); capV.fill(0); sparks.length = 0; }
     lastT = t;
-    readBands(ctx, t);
-    while (t - pushT >= STEP) {
-      const row = Float32Array.from(cur);                    // soften neighbouring bands so peaks read as hills
-      for (let pass = 0; pass < 2; pass++) { let prev = row[0]; for (let i = 0; i < B; i++) { const c = row[i], nx = row[Math.min(B - 1, i + 1)]; row[i] = 0.25 * prev + 0.5 * c + 0.25 * nx; prev = c; } }
-      hist.unshift(row); if (hist.length > HIST) hist.pop(); pushT += STEP;
-    }
-    const frac = Math.min(1, (t - pushT) / STEP), cx = cols / 2, y0 = Math.floor(rows * 0.5), F = rows - 1 - y0;
-    const bass = (cur[0] + cur[1] + cur[2] + cur[3]) / 4, scroll = t * SPEED;
+    const mid = Math.floor(rows * 0.6), up = mid - Math.max(3, Math.floor(rows * 0.1)), half = (bars - 1) / 2 || 1;
 
-    // stars, and now and then a falling one
-    const tw = Math.floor(t * 2);
-    for (let k = 0; k < 110; k++) {
-      const x = (hash(k, 1, 9) * cols) | 0, y = (hash(k, 2, 9) * (y0 - 2)) | 0;
-      put(y * cols + x, 0.16 + 0.42 * hash(k, tw, 4), G(k % 7 === 0 ? '*' : k % 5 ? '.' : '+'), TINT.neutral);
+    // faint scale lines behind the bars
+    for (let q = 1; q <= 3; q++) {
+      const y = mid - Math.round(up * q / 4);
+      for (let x = (q & 1) * 2; x < cols; x += 4) put(y * cols + x, 0.1, G('.'), TINT.neutral);
     }
-    const sN = Math.floor(t / 5), sT = (t / 5 - sN) * 4;
-    if (sT < 1) {
-      const sx = (0.15 + 0.7 * hash(sN, 3, 1)) * cols, sy0 = hash(sN, 4, 1) * y0 * 0.35;
-      for (let k = 0; k < 9; k++) {
-        const x = Math.round(sx + (sT * 30 - k) * 1.6), y = Math.round(sy0 + (sT * 30 - k) * 0.45);
-        if (x >= 0 && x < cols && y >= 0 && y < y0 - 2) put(y * cols + x, (1 - k / 9) * (1 - sT * 0.5), G(k ? '-' : '*'), TINT.neutral);
-      }
-    }
-    // sun: red, striped below its middle, with the spectrum as a corona
-    const R = Math.min(W, H) * 0.19 * (1 + 0.14 * bass), sy = y0 - (R * 0.5) / ch, reach = R * 1.9;
-    const x0 = Math.max(0, Math.floor(cx - reach / cw)), x1 = Math.min(cols - 1, Math.ceil(cx + reach / cw));
-    for (let y = Math.max(0, Math.floor(sy - reach / ch)); y < y0; y++) for (let x = x0; x <= x1; x++) {
-      const dx = (x + 0.5 - cx) * cw, dy = (y + 0.5 - sy) * ch, r = Math.hypot(dx, dy);
-      if (r < R) {
-        const k = dy / R, below = Math.floor(dy / ch);
-        if (below >= 1 && (k > 0.55 ? below % 2 === 0 : below % 3 === 2)) continue;   // the cut-out stripes, closer together lower down
-        const b = Math.min(1, (0.42 + 0.58 * Math.sqrt(1 - (r / R) * (r / R))) * (1 - 0.3 * (k + 1) / 2) + 0.1 * bass);
-        put(y * cols + x, b, Math.max(1, Math.round(b * RN)), TINT.red);
-      } else {
-        const ang = Math.abs(Math.atan2(dx, -dy)) / Math.PI;                    // 0 at the top, mirrored left/right
-        const len = at(cur, 0, ang * (B - 1) * 0.85) * R * 0.85;
-        if (r - R < len) { const b = 1 - (r - R) / len; put(y * cols + x, 0.25 + 0.7 * b, Math.max(1, Math.round((0.2 + 0.6 * b) * RN)), b > 0.7 ? TINT.red : TINT.neutral); }
-      }
-    }
-    for (let x = 0; x < cols; x++) put(y0 * cols + x, 0.22, G('_'), TINT.neutral);   // horizon
+    for (let x = 0; x < cols; x++) put(mid * cols + x, 0.3, G('_'), TINT.neutral);
 
-    // the sound at every depth: newest far away, rolling toward the viewer
-    for (let i = 0; i < NZ; i++) {
-      const jf = (ZF - zs[i]) / SPEED / STEP - frac, o = i * B;
-      const j = Math.floor(jf), w = jf - j, a = j < 0 ? cur : hist[j], b = hist[j + 1];
-      for (let k = 0; k < B; k++) slab[o + k] = (a ? a[k] : 0) * (1 - w) + (b ? b[k] : 0) * w;
-      zline[i] = i + 1 < NZ && Math.floor(zs[i] + scroll) !== Math.floor(zs[i + 1] + scroll) ? 1 : 0;
-    }
-    const kx = (cw / ch) / F, sunHalf = R / cw;
-    hPrev.fill(0);
-    for (let x = 0; x < cols; x++) {
-      const sx = (x + 0.5 - cx) * kx, sx1 = (x + 1.5 - cx) * kx;
-      let ymin = rows, drew = false, pendZ = false, topB = 0;
-      for (let i = 0; i < NZ; i++) {
-        const z = zs[i], wx = sx * z, a = Math.abs(wx), o = i * B;
-        const side = smooth((a - ROAD) / (1.1 + 0.22 * z));           // the valley opens up toward the sun
-        let h = 0, val = 0;
-        if (side > 0) {
-          const tri = ((a - ROAD) / 4.4) % 2;
-          val = at(slab, o, (tri > 1 ? 2 - tri : tri) * (B - 1));
-          const wz = z + scroll, rough = 0.5 + 0.5 * Math.sin(wx * 2.3 + Math.sin(wz * 1.7) * 1.4) * Math.sin(wz * 1.3 + wx * 0.7);
-          h = side * (0.08 + 0.2 * rough + 2.2 * val * val + 0.5 * val);
+    for (let k = 0; k < bars; k++) {
+      const c = Math.abs(k - half) / half, e = 1 / half;                        // neighbours blend a little, so it reads as one shape
+      const target = Math.min(1, 0.5 * level(ctx, c, t) + 0.25 * level(ctx, Math.max(0, c - e), t) + 0.25 * level(ctx, Math.min(1, c + e), t));
+      val[k] += (target - val[k]) * (target > val[k] ? 0.55 : 0.2);            // quick up, slower down
+      const v = val[k], h = v * up, top = Math.floor(h), bx = x0 + k * STEP;
+      if (v >= cap[k]) {
+        if (v - cap[k] > 0.12 && v > 0.45 && sparks.length < 90) sparks.push({ x: bx + BW / 2, y: mid - h, vy: 7 + 9 * hash(k, t, 1), vx: (hash(k, t, 2) - 0.5) * 5, life: 1 });
+        cap[k] = v; capV[k] = 0;
+      } else { capV[k] += dt * 1.4; cap[k] = Math.max(v, cap[k] - capV[k] * dt); }
+      const hot = v > 0.6;
+      for (let d = 0; d <= top; d++) {
+        const f = top ? d / top : 1, tip = d >= top - 1 && top > 3;
+        const b = tip ? 1 : 0.22 + 0.62 * f * f, gl = Math.max(2, Math.round((tip ? 0.95 : 0.25 + 0.6 * f) * RN));
+        const tn = tip || (hot && f > 0.72) ? TINT.red : TINT.neutral;
+        for (let w = 0; w < BW; w++) {
+          const x = bx + w; if (x < 0 || x >= cols) continue;
+          const edge = BW > 2 && (w === 0 || w === BW - 1) ? 0.8 : 1;          // a touch of roundness on wide bars
+          if (mid - d >= 0) put((mid - d) * cols + x, b * edge, gl, tn);
         }
-        const dhx = x ? h - hPrev[i] : 0;
-        hPrev[i] = h;
-        if (zline[i]) pendZ = true;
-        const y = Math.max(0, Math.round(y0 + (1 - h) * F / z));
-        if (y >= ymin) {                                              // hidden behind nearer ground: the last thing drawn was a ridge
-          if (drew && h > 0.02) { const k = ymin * cols + x; bright[k] = Math.min(1, topB + 0.4); }
-          drew = false; continue;
-        }
-        const fog = 1 - 0.8 * Math.pow((z - ZN) / (ZF - ZN), 0.6);
-        const xl = Math.floor(sx1 * z / GX) - Math.floor(wx / GX);     // a lengthwise grid line passes through this cell
-        const lineX = xl === 1 && kx * z < GX * 0.7, lineZ = pendZ; pendZ = false;
-        let b, gl, tn;
-        if (side <= 0) {                                              // the road
-          tn = TINT.red;
-          if (lineX || lineZ) { b = 0.25 + 0.75 * fog; gl = G(lineX && lineZ ? '+' : lineZ ? '-' : Math.abs(x + 0.5 - cx) < 1.5 ? '|' : wx < 0 ? '/' : '\\'); }
-          else {                                                      // the sun glittering on it
-            const d = Math.abs(x + 0.5 - cx) / sunHalf, gli = d < 1 ? (1 - d) * hash(x >> 1, y + Math.floor(t * 7), 3) : 0;
-            b = gli > 0.35 ? 0.3 + 0.6 * gli * fog : 0; gl = G(gli > 0.6 ? '=' : '~');
-          }
-        } else {
-          const hn = Math.min(1, h / 1.5), light = Math.max(0, Math.min(1, 0.5 + 0.3 * dhx / (kx * z)));   // lit from the left
-          b = fog * Math.min(1, 0.05 + 0.1 * light + 0.6 * hn * (0.3 + 0.7 * light));
-          tn = hn > 0.55 ? TINT.red : TINT.neutral;
-          gl = Math.max(1, Math.round(b * RN));
-          if (lineX || lineZ) { b = Math.min(1, b + 0.3 * fog); gl = G(lineX && lineZ ? '+' : lineZ ? '-' : dhx * (wx < 0 ? 1 : -1) > 0 ? (wx < 0 ? '\\' : '/') : (wx < 0 ? '/' : '\\')); }
-        }
-        for (let yy = y; yy < ymin; yy++) {
-          const k = yy * cols + x;
-          if (yy === y || !(lineX || lineZ)) { bright[k] = b; glyph[k] = gl; tint[k] = tn; }
-          else { const fb = side > 0 ? Math.max(0.05, b - 0.3 * fog) : 0; bright[k] = fb; glyph[k] = Math.max(1, Math.round(fb * RN)); tint[k] = tn; }
-        }
-        ymin = y; drew = true; topB = b;
       }
-      if (drew && ymin < y0) { const k = ymin * cols + x; bright[k] = Math.min(1, topB + 0.4); }
+      // reflection: shorter, fading, shimmering
+      const depth = Math.min(rows - 1 - mid, Math.floor(top * 0.6));
+      for (let d = 1; d <= depth; d++) {
+        const f = 1 - d / (depth + 1), ripple = 0.75 + 0.25 * Math.sin(d * 1.3 - t * 5 + k * 0.5), b = 0.34 * f * ripple;
+        if (b < 0.05) continue;
+        for (let w = 0; w < BW; w++) { const x = bx + w; if (x >= 0 && x < cols) put((mid + d) * cols + x, b, Math.max(2, Math.round(b * 1.6 * RN)), hot && d < 3 ? TINT.red : TINT.neutral); }
+      }
+      // the cap that rides on top
+      const cy = mid - Math.floor(cap[k] * up) - 2;
+      if (cy >= 0 && cap[k] > 0.04) for (let w = 0; w < BW; w++) { const x = bx + w; if (x >= 0 && x < cols) put(cy * cols + x, 0.95, G('='), TINT.red); }
+    }
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const s = sparks[i];
+      s.y -= s.vy * dt; s.x += s.vx * dt; s.vy *= 1 - 1.2 * dt; s.life -= dt * 1.3;
+      const x = Math.round(s.x), y = Math.round(s.y);
+      if (s.life <= 0 || y < 0 || x < 0 || x >= cols) { sparks.splice(i, 1); continue; }
+      put(y * cols + x, 0.25 + 0.75 * s.life, G(s.life > 0.66 ? '*' : s.life > 0.33 ? '+' : '.'), s.life > 0.4 ? TINT.red : TINT.neutral);
     }
   },
 };

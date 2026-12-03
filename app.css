@@ -31,6 +31,7 @@ svg { display: block; fill: currentColor; }
 }
 .top button { pointer-events: auto; letter-spacing: .16em; font-size: 13px; padding: 12px 0; color: var(--dim); text-shadow: 0 0 6px var(--bg), 0 0 6px var(--bg); }
 .top button:hover, #modeBtn { color: var(--fg); }
+.top #installApp { border: 1px solid var(--red); color: var(--red); background: var(--bg); padding: 8px 12px; margin-top: 4px; text-shadow: none; }
 .mode { position: relative; }
 #menu { position: absolute; right: 0; top: 100%; min-width: 170px; background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; pointer-events: auto; }
 #menu button { text-align: left; padding: 14px 14px; white-space: pre; text-shadow: none; }
@@ -46,11 +47,11 @@ svg { display: block; fill: currentColor; }
 #empty p { margin: 0 0 10px; color: var(--dim); letter-spacing: .14em; }
 #empty button { border-color: var(--red); color: var(--red); padding: 14px 22px; font-size: 14px; }
 
-#lyrics, #library, #settings {
+#lyrics, #library, #settings, #installHelp {
   position: absolute; inset: 0; background: var(--bg); display: flex; flex-direction: column;
   padding: calc(env(safe-area-inset-top, 0px) + 10px) var(--gr) 0 var(--gl);
 }
-#library, #settings { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#library, #settings, #installHelp { overflow-y: auto; -webkit-overflow-scrolling: touch; }
 #lyrics { background: rgba(4, 4, 5, .9); }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 12px; letter-spacing: .16em; color: var(--dim); font-size: 12px; }
 .bar button { color: var(--fg); }
@@ -103,6 +104,12 @@ svg { display: block; fill: currentColor; }
 .report b { color: var(--fg); font-weight: 400; }
 .report .bad { color: var(--red); }
 
+#installHelp { z-index: 2; -webkit-user-select: text; user-select: text; }
+#installHelp h2 { font-size: 12px; letter-spacing: .16em; color: var(--red); margin: 18px 0 6px; font-weight: 400; }
+#installHelp ol { margin: 0; padding-left: 22px; }
+#installHelp li { padding: 5px 0; }
+#installHelp .lead, #installHelp .note { color: var(--dim); margin: 0 0 4px; }
+#installHelp .note { font-size: 12px; margin-top: 6px; }
 .set { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .set small { display: block; color: var(--dim); font-size: 12px; }
 .set .pair { display: flex; gap: 8px; flex: none; }
@@ -134,7 +141,7 @@ svg { display: block; fill: currentColor; }
 #npLike:disabled { opacity: .35; }
 
 @media (min-width: 760px) {
-  #library, #settings { padding-left: max(var(--gl), calc(50% - 380px)); padding-right: max(var(--gr), calc(50% - 380px)); }
+  #library, #settings, #installHelp { padding-left: max(var(--gl), calc(50% - 380px)); padding-right: max(var(--gr), calc(50% - 380px)); }
   .np { flex-direction: row; align-items: center; gap: 24px; }
   .meta { flex: 1; }
   .ctl { gap: 10px; flex: none; }

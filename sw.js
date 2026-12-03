@@ -1,7 +1,7 @@
 // Offline shell. Bump CACHE whenever any listed file changes, or installed
 // apps keep running the old files. The library (IndexedDB) is never touched here.
-const CACHE = 'ascii-player-v3';
-const FILES = ["./","analyze.js","app.css","app.js","apple-touch-icon.png","backup.js","db.js","icon-192.png","icon-512.png","importer.js","index.html","jsmediatags.min.js","levels.js","lrc.js","lyrics.js","manifest.webmanifest","meta.js","player.js","queue.js","spectrum.js","ui-art.js","ui-icons.js","ui-library.js","ui-lyricsview.js","visuals-cover.js","visuals-engine.js","visuals-rain.js","visuals-rose.js","visuals-signal.js","visuals-void.js"];
+const CACHE = 'ascii-player-v4';
+const FILES = ["./","analyze.js","app.css","app.js","apple-touch-icon.png","backup.js","db.js","icon-192.png","icon-512.png","importer.js","index.html","jsmediatags.min.js","levels.js","lrc.js","lyrics.js","manifest.webmanifest","meta.js","player.js","queue.js","spectrum.js","ui-art.js","ui-icons.js","ui-library.js","ui-lyricsview.js","visuals-cover.js","visuals-engine.js","visuals-horizon.js","visuals-rain.js","visuals-rose.js","visuals-signal.js","visuals-void.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ascii-player-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())

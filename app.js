@@ -12,6 +12,7 @@ import { sortSongs, splitArtistTitleText } from './meta.js';
 import { createEngine } from './visuals-engine.js';
 import rose from './visuals-rose.js';
 import signal from './visuals-signal.js';
+import horizon from './visuals-horizon.js';
 import rain from './visuals-rain.js';
 import voidMode from './visuals-void.js';
 import cover from './visuals-cover.js';
@@ -25,7 +26,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const audio = $('audio');
 const queue = createQueue();
 const player = createPlayer({ db, queue, audio });
-const engine = createEngine($('cv'), [rose, signal, rain, voidMode, cover]);
+const engine = createEngine($('cv'), [rose, signal, horizon, rain, voidMode, cover]);
 const levels = createLevels(audio);
 
 const app = window.__app = { db, queue, player, engine, ready: false, lastReport: null, offlineReady: false };
@@ -93,6 +94,24 @@ $('openLyrics').onclick = async () => {
 $('closeLyrics').onclick = () => lyricsView.close();
 
 async function refreshEmpty() { $('empty').hidden = (await db.allSongs()).length > 0; }
+
+// ----- install as an app (Chrome and Edge on a computer say when that is possible) -----
+// Shown only while running in a browser tab. If the browser offers to install, the button does it;
+// otherwise it explains the steps.
+let installOffer = null;
+const installed = () => navigator.standalone === true || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
+$('installApp').hidden = installed();
+if (!isIOS()) $('helpPhone').before($('helpPc'));              // show the steps for this device first
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installOffer = e; });
+window.addEventListener('appinstalled', () => { installOffer = null; $('installApp').hidden = true; });
+$('installApp').onclick = async () => {
+  const offer = installOffer;
+  if (!offer) { $('installHelp').hidden = false; return; }
+  installOffer = null;
+  try { await offer.prompt(); await offer.userChoice; } catch { /* closed without choosing */ }
+  $('installApp').hidden = true;
+};
+$('closeInstall').onclick = () => { $('installHelp').hidden = true; };
 
 // ----- transport -----
 $('play').onclick = async () => {
