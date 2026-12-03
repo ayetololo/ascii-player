@@ -329,7 +329,7 @@ const sections = {
     // like from the now-playing panel
     await page.click('#npLike');
     await page.waitForFunction(id => window.__app.db.kvGet('liked', []).then(l => l.includes(id)), fox.id);
-    assert.equal(await page.getAttribute('#npLike', 'aria-pressed'), 'true');
+    await page.waitForFunction(() => document.getElementById('npLike').getAttribute('aria-pressed') === 'true');
     await page.click('[data-tab=playlists]'); await page.click('[data-group=__liked]');
     assert.equal(await page.locator('.row[data-id]').count(), 1);
     // lyrics were fetched without opening the panel, and the song's sound was measured and stored
@@ -347,6 +347,119 @@ const sections = {
     const tidy = (await songs(page)).find(s => s.id === a.id);
     assert.deepEqual([tidy.title, tidy.artist], ['Low Tide', 'Mira Vale']);
     await context.close();
+  },
+  async spotify() {
+    // Spotify itself is simulated here: its login page, its API and its in-browser player.
+    const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    const TRACKS = [
+      { id: 't1', uri: 'spotify:track:t1', name: 'Paper Lanterns', duration_ms: 201500, artists: [{ name: 'Neon Fox' }], album: { name: 'Harbor' }, external_urls: { spotify: 'https://open.spotify.com/track/t1' } },
+      { id: 't2', uri: 'spotify:track:t2', name: 'Glass Harbor', duration_ms: 180000, artists: [{ name: 'Neon Fox' }], album: { name: 'Harbor' }, external_urls: { spotify: 'https://open.spotify.com/track/t2' } },
+    ];
+    const FAKE_SDK = `window.Spotify = { Player: class {
+      constructor(o) { this.o = o; this.l = {}; this.paused = true; window.__sdk = this; }
+      addListener(e, f) { this.l[e] = f; }
+      connect() { setTimeout(() => this.l.ready({ device_id: 'dev-here' }), 30); return Promise.resolve(true); }
+      activateElement() { window.__activated = true; return Promise.resolve(); }
+      push() { this.l.player_state_changed({ paused: this.paused, position: 1000, duration: 201500, track_window: { current_track: this.cur } }); }
+      togglePlay() { this.paused = !this.paused; this.push(); return Promise.resolve(); }
+      pause() { this.paused = true; this.push(); return Promise.resolve(); }
+      nextTrack() { window.__nexted = true; return Promise.resolve(); } previousTrack() { return Promise.resolve(); } seek() { return Promise.resolve(); }
+    } }; window.onSpotifyWebPlaybackSDKReady();`;
+    async function world({ sdk }) {
+      const f = await fresh();
+      const seen = { play: [], token: [], paused: 0 };
+      await f.context.route('https://accounts.spotify.com/authorize**', route => {
+        const u = new URL(route.request().url());
+        seen.authorize = u;
+        return route.fulfill({ status: 302, headers: { location: `${server.url}?code=THECODE&state=${encodeURIComponent(u.searchParams.get('state'))}` } });
+      });
+      await f.context.route('https://accounts.spotify.com/api/token', route => { seen.token.push(route.request().postData()); return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ access_token: 'A1', refresh_token: 'R1', expires_in: 3600 }) }); });
+      await f.context.route('https://sdk.scdn.co/**', route => (sdk ? route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_SDK }) : route.abort()));
+      await f.context.route('https://api.spotify.com/**', route => {
+        const req = route.request(), u = new URL(req.url()), json = (body, status = 200) => route.fulfill({ status, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
+        if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+        if (u.pathname === '/v1/me') return json({ display_name: 'Tester', product: 'premium' });
+        if (u.pathname === '/v1/search') return json({ tracks: { items: TRACKS }, artists: { items: [{ id: 'a1', name: 'Neon Fox' }] }, albums: { items: [{ id: 'b1', name: 'Harbor', artists: [{ name: 'Neon Fox' }] }] } });
+        if (u.pathname === '/v1/albums/b1') return json({ name: 'Harbor', tracks: { items: TRACKS.map(({ album, ...t }) => t) } });
+        if (u.pathname === '/v1/me/player/devices') return json({ devices: [{ id: 'phone', name: 'My iPhone', is_active: true, is_restricted: false }] });
+        if (u.pathname === '/v1/me/player/play') { seen.play.push({ device: u.searchParams.get('device_id'), body: req.postData() ? JSON.parse(req.postData()) : null }); return route.fulfill({ status: 204, headers: CORS }); }
+        if (u.pathname === '/v1/me/player/pause') { seen.paused++; return route.fulfill({ status: 204, headers: CORS }); }
+        if (u.pathname === '/v1/me/player') return json({ is_playing: true, progress_ms: 5000, item: TRACKS[0] });
+        return json({ error: { status: 404, message: 'not mocked: ' + u.pathname } }, 404);
+      });
+      return { ...f, seen };
+    }
+    async function connect(page) {
+      await openLib(page);
+      assert.ok(await page.locator('#spTab').isHidden(), 'no Spotify section before connecting');
+      await page.click('#openSettings');
+      await page.click('#spConnect');                              // nothing pasted yet: shows the steps instead
+      assert.match(await page.textContent('#spotifyHelp'), /Redirect URI/);
+      assert.equal(await page.textContent('#spRedirect'), server.url);
+      await page.click('#closeSpotifyHelp');
+      await page.fill('#spClientId', '0123456789abcdef0123456789abcdef');
+      await page.click('#spConnect');
+      await page.waitForFunction(() => window.__app && window.__app.ready && window.__app.spotify.connected());
+      assert.equal(await page.evaluate(() => location.search), '', 'the one-time code is removed from the address');
+      await openLib(page);
+      await page.click('#spTab');
+      await page.fill('#search', 'paper');
+      await page.waitForSelector('#spList [data-play]');
+    }
+
+    // 1. plays inside the app
+    let w = await world({ sdk: true });
+    await importFiles(w.page, ['a.wav']);
+    await connect(w.page);
+    assert.equal(w.seen.authorize.searchParams.get('redirect_uri'), server.url);
+    assert.match(w.seen.token[0], /code=THECODE/);
+    assert.match(w.seen.token[0], /code_verifier=/);
+    assert.equal(await w.page.locator('#spList [data-play]').count(), 2);
+    assert.equal(await w.page.locator('#list').isHidden(), true);
+    await w.page.click('#spList [data-play="0"]');
+    await w.page.waitForFunction(() => /Paper Lanterns/.test(document.querySelector('#npTitle').textContent));
+    assert.deepEqual(w.seen.play[0], { device: 'dev-here', body: { uris: ['spotify:track:t1', 'spotify:track:t2'], offset: { position: 0 } } });
+    assert.equal(await w.page.evaluate(() => window.__activated), true, 'sound was unlocked inside the tap');
+    await w.page.evaluate(() => { const p = window.__sdk; p.cur = { id: 't1', uri: 'spotify:track:t1', name: 'Paper Lanterns', artists: [{ name: 'Neon Fox' }] }; p.paused = false; p.push(); });
+    await w.page.waitForFunction(() => window.__app.deck.state().playing && document.getElementById('play').getAttribute('aria-label') === 'Pause');
+    assert.equal(await w.page.getAttribute('#npLink', 'href'), 'https://open.spotify.com/track/t1');
+    assert.ok(await w.page.locator('#npLike').isDisabled(), 'Spotify tracks are not in the device library');
+    await w.page.click('#play');
+    await w.page.waitForFunction(() => !window.__app.deck.state().playing);
+    await w.page.click('#next');
+    await w.page.waitForFunction(() => window.__nexted === true);
+    // album drill-in
+    await w.page.click('#spList [data-album=b1]');
+    await w.page.waitForSelector('#spList .crumb');
+    assert.equal(await w.page.locator('#spList [data-play]').count(), 2);
+    await w.page.click('#spList [data-back]');
+    // a stored song takes over from Spotify
+    await w.page.click('[data-tab=songs]');
+    await w.page.click('.row[data-id] .rowmain');
+    await w.page.waitForFunction(() => window.__app.deck.source() === 'device' && window.__app.deck.state().song?.title === 'a');
+    assert.match(await w.page.textContent('#npTitle'), /^a/);
+    assert.ok(await w.page.locator('#npLink').isHidden());
+    // still connected after a restart; disconnect hides the section again
+    await w.page.reload();
+    await w.page.waitForFunction(() => window.__app && window.__app.ready);
+    await openLib(w.page);
+    assert.ok(await w.page.locator('#spTab').isVisible());
+    await w.page.click('#openSettings'); await w.page.click('#spConnect');
+    await w.page.waitForFunction(() => document.getElementById('spTab').hidden);
+    await w.context.close();
+
+    // 2. the browser cannot play Spotify itself: it drives the open Spotify app instead
+    w = await world({ sdk: false });
+    await connect(w.page);
+    await w.page.click('#spList [data-play="1"]');
+    await w.page.waitForFunction(() => /My iPhone/.test(document.getElementById('note').textContent));
+    assert.equal(w.seen.play[0].device, 'phone');
+    assert.equal(w.seen.play[0].body.offset.position, 1);
+    await w.page.waitForFunction(() => window.__app.deck.state().playing);
+    await w.page.click('#play');
+    await w.page.waitForFunction(() => !window.__app.deck.state().playing);
+    assert.equal(w.seen.paused, 1);
+    await w.context.close();
   },
 };
 

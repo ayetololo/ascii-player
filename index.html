@@ -47,6 +47,7 @@
         <button type="button" data-tab="songs">SONGS</button>
         <button type="button" data-tab="artists">ARTISTS</button>
         <button type="button" data-tab="playlists">PLAYLISTS</button>
+        <button type="button" data-tab="spotify" id="spTab" hidden>SPOTIFY</button>
       </nav>
       <div id="importReport" class="report" hidden></div>
       <div id="listHead" hidden>
@@ -55,8 +56,9 @@
         <span id="listCount"></span>
       </div>
       <div id="list"></div>
+      <div id="spList" hidden></div>
     </section>
-    <section id="installHelp" hidden aria-label="How to install">
+    <section id="installHelp" class="help" hidden aria-label="How to install">
       <div class="bar"><span>GET THE APP</span><button type="button" id="closeInstall">CLOSE</button></div>
       <p class="lead">Right now this is running inside the browser. Installed, it gets its own icon, fills the screen and works without internet.</p>
       <div id="helpPhone">
@@ -79,6 +81,19 @@
         <p class="note">Firefox cannot install apps like this one.</p>
       </div>
     </section>
+    <section id="spotifyHelp" class="help" hidden aria-label="How to connect Spotify">
+      <div class="bar"><span>CONNECT SPOTIFY</span><button type="button" id="closeSpotifyHelp">CLOSE</button></div>
+      <p class="lead">Spotify lets you plug your own player into your Premium account, for free. You register the player once on Spotify's developer page and get a code called a Client ID.</p>
+      <ol>
+        <li>Open <b>developer.spotify.com/dashboard</b> in your browser and log in with your Spotify account. Accept the terms.</li>
+        <li>Tap <b>Create app</b>. Name: <b>ASCII Player</b>. Description: anything.</li>
+        <li>Redirect URI: type exactly <b id="spRedirect"></b> and tap <b>Add</b>.</li>
+        <li>Tick <b>Web API</b> and <b>Web Playback SDK</b>, then save.</li>
+        <li>Open the new app's <b>Settings</b>, copy the <b>Client ID</b>, paste it into the box in ASCII Player's settings and tap <b>CONNECT</b>.</li>
+      </ol>
+      <p class="note">Spotify plays only with internet and cannot be saved for offline. Never give anyone the "Client secret" or your password; this app does not need them.</p>
+    </section>
+    <div id="note" role="status" hidden></div>
     <section id="settings" hidden aria-label="Settings">
       <div class="bar"><span>SETTINGS</span><button type="button" id="closeSettings">CLOSE</button></div>
       <div class="set">
@@ -95,6 +110,11 @@
         <span>Add a whole folder of music</span>
         <button type="button" id="addFolder">+ FOLDER</button>
       </div>
+      <div class="set">
+        <span>Spotify<small id="spStatus">Not connected. Online only, needs Premium.</small></span>
+        <span class="pair"><button type="button" id="spHow">HOW</button><button type="button" id="spConnect">CONNECT</button></span>
+      </div>
+      <input id="spClientId" placeholder="paste your Spotify Client ID here" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Spotify Client ID">
       <div class="set"><span>On this device</span><span id="libStats"></span></div>
     </section>
   </main>
@@ -102,7 +122,7 @@
     <div id="track" role="slider" aria-label="Position in song" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><div id="fill"></div></div>
     <div class="times"><span id="tPos">0:00</span><span id="tDur">0:00</span></div>
     <div class="np">
-      <div class="meta" id="npTitle"><b></b><span></span></div>
+      <div class="meta" id="npTitle"><b></b><span></span><a id="npLink" target="_blank" rel="noopener" hidden>ON SPOTIFY ↗</a></div>
       <div class="ctl">
         <button type="button" id="openLyrics" aria-label="Lyrics" aria-pressed="false">LYRICS</button>
         <button type="button" id="prev" aria-label="Previous"></button>

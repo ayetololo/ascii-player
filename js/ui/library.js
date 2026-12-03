@@ -59,8 +59,12 @@ export function createLibraryUi({ db, queue, player, actions }) {
     return p ? pick(p.songIds) : [];
   }
   function render() {
-    const q = query(), v = visibleSongs(), rows = () => v.map(rowHtml).join('');
-    tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-current', String(!q && b.dataset.tab === ui.tab)));
+    const sp = ui.tab === 'spotify';
+    const q = query(), v = sp ? [] : visibleSongs(), rows = () => v.map(rowHtml).join('');
+    tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-current', String((sp || !q) && b.dataset.tab === ui.tab)));
+    list.hidden = sp; $('spList').hidden = !sp;
+    search.placeholder = sp ? 'search Spotify' : 'search songs and artists';
+    if (sp) { head.hidden = true; return actions.spotifyQuery(search.value); }
     let html;
     if (!songs.length && (q || ui.tab !== 'playlists')) html = hint('No songs yet. Tap "+ ADD SONGS" to copy music files into the app.');
     else if (q) html = v.length ? rows() : hint('Nothing matches.');
@@ -142,5 +146,5 @@ export function createLibraryUi({ db, queue, player, actions }) {
     render();
   });
 
-  return { reload, render, songCount: () => songs.length };
+  return { reload, render, songCount: () => songs.length, leaveTab(tab) { if (ui.tab === tab) { ui.tab = 'songs'; ui.open = null; render(); } } };
 }

@@ -19,6 +19,9 @@ import cover from './visuals/cover.js';
 import { createArtUi } from './ui/art.js';
 import { createLibraryUi } from './ui/library.js';
 import { createLyricsView } from './ui/lyricsview.js';
+import { createSpotify } from './spotify.js';
+import { createSpotifyPlayback } from './spotifyplayer.js';
+import { createSpotifyView } from './ui/spotifyview.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -29,30 +32,67 @@ const player = createPlayer({ db, queue, audio });
 const engine = createEngine($('cv'), [rose, signal, horizon, rain, voidMode, cover]);
 const levels = createLevels(audio);
 
-const app = window.__app = { db, queue, player, engine, ready: false, lastReport: null, offlineReady: false };
+const spotify = createSpotify({ kv: { get: db.kvGet, set: db.kvSet }, redirectUri: new URL('./', location.href).href.split(/[?#]/)[0] });
+const spotifyPlay = createSpotifyPlayback({ spotify });
+
+// What is playing comes from one of two sources: songs stored on this device, or Spotify.
+// The screens listen to this "deck", which passes on whichever source is in use.
+const deck = (() => {
+  const subs = { track: [], time: [], playing: [] };
+  const emit = (evt, v) => subs[evt].forEach(fn => { try { fn(v); } catch (e) { console.error(e); } });
+  let source = 'device';
+  for (const evt of ['track', 'time', 'playing']) {
+    player.on(evt, v => {
+      if (source === 'spotify') {
+        if (evt !== 'playing' || !v) return;                    // a stored song started: Spotify steps aside
+        source = 'device'; spotifyPlay.stop();
+        emit('track', player.state().song);
+      }
+      emit(evt, v);
+    });
+    spotifyPlay.on(evt, v => { if (source === 'spotify') emit(evt, v); });
+  }
+  const now = () => (source === 'spotify' ? spotifyPlay : player);
+  return {
+    on(evt, fn) { subs[evt].push(fn); },
+    source: () => source,
+    useSpotify() { if (source !== 'spotify') { audio.pause(); source = 'spotify'; } },
+    state: () => now().state(),
+    seek: sec => now().seek(sec),
+  };
+})();
+
+const app = window.__app = { db, queue, player, engine, spotify, deck, ready: false, lastReport: null, offlineReady: false };
+
+let noteTimer = 0;
+function note(text) { const el = $('note'); el.textContent = text; el.hidden = false; clearTimeout(noteTimer); noteTimer = setTimeout(() => { el.hidden = true; }, 7000); }
+$('note').onclick = () => { $('note').hidden = true; };
+spotifyPlay.on('note', note);
 
 // ----- likes -----
-async function paintLike() { const s = player.state().song; art.setLiked(!!s && (await db.kvGet('liked', [])).includes(s.id)); }
+async function paintLike() { const s = deck.state().song; art.setLiked(!!s && (await db.kvGet('liked', [])).includes(s.id)); }
 async function toggleLike() {
-  const s = player.state().song; if (!s) return;
+  const s = deck.state().song; if (!s || s.spotify) return;
   const liked = await db.kvGet('liked', []);
   await db.kvSet('liked', liked.includes(s.id) ? liked.filter(x => x !== s.id) : [...liked, s.id]);
   await paintLike();
   if (!lib.hidden) await library.reload();
 }
-const art = createArtUi({ engine, player, onMode: m => db.kvSet('mode', m), onLike: toggleLike });
+const art = createArtUi({ engine, player: deck, onMode: m => db.kvSet('mode', m), onLike: toggleLike });
 
 // ----- lyrics: looked up once per song, also quietly when a song starts, then kept for offline -----
 const lyricJobs = new Map();
 function loadLyrics(song, again = false) {
   if (!again && lyricJobs.has(song.id)) return lyricJobs.get(song.id);
   if (again) song.lyricsMiss = 0;
-  const job = (async () => lyricsFor(song, { db, online: navigator.onLine, enabled: await db.kvGet('lyricsOnline', true) }))();
+  // Spotify tracks are not in the library, so a miss cannot be written onto a stored song.
+  const store = song.spotify ? { ...db, updateSong: async () => {} } : db;
+  const job = (async () => lyricsFor(song, { db: store, online: navigator.onLine, enabled: await db.kvGet('lyricsOnline', true) }))();
   lyricJobs.set(song.id, job);
   job.catch(() => {}).then(() => { if (lyricJobs.get(song.id) === job) lyricJobs.delete(song.id); });
   return job;
 }
-const lyricsView = createLyricsView({ player, load: loadLyrics });
+const lyricsView = createLyricsView({ player: deck, load: loadLyrics });
 
 function playSongs(ids, index = 0) { levels?.ensure(); player.prime(); return player.playIds(ids, index); }
 app.playSongs = playSongs;
@@ -65,6 +105,7 @@ const library = createLibraryUi({
       return playSongs(ids, shuffle ? Math.floor(Math.random() * ids.length) : 0);
     },
     likesChanged: paintLike,
+    spotifyQuery: text => spotifyView.query(text),
     async deleteSong(id) { await db.deleteSong(id); await player.removeSong(id); await refreshEmpty(); },
     // Lyrics that were looked up online belonged to the old title/artist.
     async songEdited(id) {
@@ -113,25 +154,70 @@ $('installApp').onclick = async () => {
 };
 $('closeInstall').onclick = () => { $('installHelp').hidden = true; };
 
+// ----- spotify -----
+const spotifyView = createSpotifyView({
+  spotify, box: $('spList'), currentId: () => { const s = deck.state().song; return s ? s.id : null; },
+  async onPlay(tracks, index) {
+    spotifyPlay.activate();                                       // inside the tap, so a phone allows the sound
+    deck.useSpotify();
+    try { await spotifyPlay.playTracks(tracks, index); }
+    catch (e) { note(e.reason === 'PREMIUM_REQUIRED' ? 'Spotify only lets Premium accounts play from other apps.' : 'Spotify: ' + e.message); }
+  },
+});
+deck.on('track', () => { if (!lib.hidden && !$('spList').hidden) spotifyView.render(); });
+function paintSpotify() {
+  const on = spotify.connected(), st = $('spStatus');
+  $('spTab').hidden = !on;
+  $('spConnect').textContent = on ? 'DISCONNECT' : 'CONNECT';
+  $('spClientId').hidden = on;
+  if (!on) $('spClientId').value = spotify.clientId();
+  st.textContent = on ? 'Connected' + (spotify.userName() ? ' as ' + spotify.userName() : '') + '. Search under LIBRARY → SPOTIFY.' : 'Not connected. Online only, needs Premium.';
+  st.classList.toggle('ok', on);
+  if (on) spotifyPlay.warm(); else library.leaveTab('spotify');
+}
+$('spRedirect').textContent = new URL('./', location.href).href.split(/[?#]/)[0];
+$('spHow').onclick = () => { $('spotifyHelp').hidden = false; };
+$('closeSpotifyHelp').onclick = () => { $('spotifyHelp').hidden = true; };
+$('spConnect').onclick = async () => {
+  if (spotify.connected()) { if (deck.source() === 'spotify') await spotifyPlay.stop(); await spotify.disconnect(); return paintSpotify(); }
+  const id = $('spClientId').value.trim();
+  if (!/^[0-9a-f]{32}$/i.test(id)) { $('spotifyHelp').hidden = false; return note(id ? 'That does not look like a Client ID. It is 32 letters and numbers.' : 'Paste your Client ID first. The steps are shown here.'); }
+  if (!navigator.onLine) return note('No internet. Connecting to Spotify needs it.');
+  location.href = await spotify.beginLogin(id);
+};
+// Spotify sends the person back here with a one-time code in the address.
+async function finishSpotifyLogin() {
+  await spotify.init();
+  const query = new URLSearchParams(location.search);
+  if (query.has('code') || query.has('error')) {
+    history.replaceState(null, '', location.pathname);
+    try { if (await spotify.finishLogin(query)) { const me = await spotify.whoAmI(); note(me.premium ? 'Spotify is connected. Find it under LIBRARY → SPOTIFY.' : 'Connected, but this Spotify account is not Premium, so playing will not work.'); } }
+    catch (e) { note(e.message); }
+  }
+  paintSpotify();
+}
+
 // ----- transport -----
 $('play').onclick = async () => {
+  if (deck.source() === 'spotify' && spotifyPlay.state().song) { spotifyPlay.activate(); return spotifyPlay.toggle().catch(e => note('Spotify: ' + e.message)); }
   levels?.ensure(); player.prime();
   if (await player.toggle()) return;
   const all = sortSongs(await db.allSongs());
   if (all.length) playSongs(all.map(s => s.id), 0);
 };
-$('next').onclick = () => player.next();
-$('prev').onclick = () => player.prev();
+const viaSpotify = () => deck.source() === 'spotify' && spotifyPlay.state().song;
+$('next').onclick = () => (viaSpotify() ? spotifyPlay.next().catch(e => note('Spotify: ' + e.message)) : player.next());
+$('prev').onclick = () => (viaSpotify() ? spotifyPlay.prev().catch(e => note('Spotify: ' + e.message)) : player.prev());
 document.addEventListener('keydown', e => {
   if (e.key === ' ' && !/^(INPUT|BUTTON|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); $('play').click(); }
 });
 let shownId = null;
-player.on('track', async song => {
+deck.on('track', async song => {
   paintLike();
   const id = song ? song.id : null;
   if (id === shownId) return;                                   // the same song, only renamed
   shownId = id;
-  prepareEnvelope(song);
+  prepareEnvelope(song && !song.spotify ? song : null);
   if (song) loadLyrics(song).catch(() => {});
   engine.setCover(song && song.hasCover ? await db.getCover(song.id) : null);
 });
@@ -169,7 +255,7 @@ async function prepareEnvelope(song) {
     if (my === envJob) env = made;
   } catch (e) { console.warn('could not measure this song', e); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !env) prepareEnvelope(player.state().song); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !env && deck.source() === 'device') prepareEnvelope(player.state().song); });
 
 // ----- settings -----
 const repeatBtn = $('repeatBtn'), REPEATS = ['off', 'all', 'one'], REPEAT_TEXT = { off: 'STOP', all: 'START AGAIN', one: 'REPEAT ONE SONG' };
@@ -262,6 +348,7 @@ $('backupPick').addEventListener('change', async e => {
       await db.kvSet('namesSplit', true);
     }
     await refreshEmpty();
+    await finishSpotifyLogin();
   } catch (e) {
     console.error(e);
     $('empty').hidden = false;
@@ -272,7 +359,7 @@ $('backupPick').addEventListener('change', async e => {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     // A newer version just took over: show it straight away, unless music is playing.
     const hadOne = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne && !player.state().song && !importing) location.reload(); });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne && !deck.state().song && !importing) location.reload(); });
     try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; app.offlineReady = true; } catch (e) { console.warn('offline mode unavailable', e); }
   }
 })();

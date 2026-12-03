@@ -1,0 +1,101 @@
+// Talks to Spotify through its official developer programme: login without a
+// secret (PKCE), then search and remote-control calls. No screen code in here.
+const AUTH = 'https://accounts.spotify.com', API = 'https://api.spotify.com/v1';
+const SCOPES = 'streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
+
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const random = n => b64url(crypto.getRandomValues(new Uint8Array(n)));
+const names = list => (list || []).map(a => a && a.name).filter(Boolean).join(', ');
+
+// A Spotify track in the same shape the rest of the app uses for songs.
+export const toTrack = (t, album) => t && t.uri ? {
+  id: 'sp:' + (t.id || t.uri), uri: t.uri, title: t.name || 'Untitled', artist: names(t.artists) || 'Unknown artist',
+  album: (t.album && t.album.name) || album || '', duration: (t.duration_ms || 0) / 1000,
+  url: (t.external_urls && t.external_urls.spotify) || '', spotify: true,
+} : null;
+
+export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a), now = () => Date.now() }) {
+  let s = {};                                             // { clientId, access, refresh, expires, name }
+  let loaded = null, renewing = null;
+  const load = () => loaded || (loaded = kv.get('spotify', {}).then(v => { s = v || {}; }));
+  const save = () => kv.set('spotify', { ...s });
+
+  async function tokenCall(params) {
+    const res = await fetchFn(`${AUTH}/api/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) throw new Error(data.error_description || data.error || 'Spotify did not accept the login');
+    s.access = data.access_token;
+    s.expires = now() + (data.expires_in || 3600) * 1000;
+    if (data.refresh_token) s.refresh = data.refresh_token;
+    await save();
+  }
+  function renew() {
+    if (!renewing) renewing = tokenCall({ grant_type: 'refresh_token', refresh_token: s.refresh, client_id: s.clientId }).finally(() => { renewing = null; });
+    return renewing;
+  }
+  async function token() {
+    await load();
+    if (!s.refresh) throw new Error('Not connected to Spotify');
+    if (!s.access || s.expires - now() < 60000) await renew();
+    return s.access;
+  }
+  async function api(method, path, body) {
+    const call = async () => fetchFn(API + path, { method, headers: { authorization: 'Bearer ' + await token(), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    let res = await call();
+    if (res.status === 401) { await renew(); res = await call(); }
+    if (res.status === 204 || res.status === 202) return null;
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw Object.assign(new Error((data && data.error && data.error.message) || `Spotify answered ${res.status}`), { status: res.status, reason: data && data.error && data.error.reason });
+    return data;
+  }
+  const items = page => ((page && page.items) || []).filter(Boolean);
+
+  return {
+    init: load,
+    connected: () => !!s.refresh,
+    clientId: () => s.clientId || '',
+    userName: () => s.name || '',
+    token,
+    // Returns the address of Spotify's login page. The proof needed to finish stays on this device.
+    async beginLogin(clientId) {
+      await load();
+      const verifier = random(48), state = random(12);
+      const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+      await kv.set('spotifyLogin', { clientId: String(clientId).trim(), verifier, state });
+      return `${AUTH}/authorize?` + new URLSearchParams({ client_id: String(clientId).trim(), response_type: 'code', redirect_uri: redirectUri, code_challenge_method: 'S256', code_challenge: challenge, scope: SCOPES, state });
+    },
+    // Call with the page's query when Spotify sends the person back. True when a login was completed.
+    async finishLogin(query) {
+      await load();
+      if (!query.get('code') && !query.get('error')) return false;
+      const pending = await kv.get('spotifyLogin', null);
+      if (query.get('error')) { await kv.set('spotifyLogin', null); throw new Error('Spotify login was not completed (' + query.get('error') + ')'); }
+      if (!pending || pending.state !== query.get('state')) throw new Error('The reply from Spotify did not match the login that was started here');
+      s = { clientId: pending.clientId };
+      await tokenCall({ grant_type: 'authorization_code', code: query.get('code'), redirect_uri: redirectUri, client_id: pending.clientId, code_verifier: pending.verifier });
+      await kv.set('spotifyLogin', null);
+      return true;
+    },
+    async whoAmI() { const me = await api('GET', '/me'); s.name = (me && (me.display_name || me.id)) || ''; s.premium = !!me && me.product === 'premium'; await save(); return { name: s.name, premium: s.premium }; },
+    async disconnect() { await load(); s = { clientId: s.clientId }; await save(); },
+
+    async search(q) {
+      const r = await api('GET', '/search?' + new URLSearchParams({ q, type: 'track,artist,album', limit: '10' }));
+      return {
+        tracks: items(r && r.tracks).map(t => toTrack(t)).filter(Boolean),
+        artists: items(r && r.artists).map(a => ({ id: a.id, name: a.name })),
+        albums: items(r && r.albums).map(a => ({ id: a.id, name: a.name, artist: names(a.artists) })),
+      };
+    },
+    async albumTracks(id) { const a = await api('GET', '/albums/' + encodeURIComponent(id)); return items(a && a.tracks).map(t => toTrack(t, a.name)).filter(Boolean); },
+    async artistAlbums(id) { const r = await api('GET', `/artists/${encodeURIComponent(id)}/albums?` + new URLSearchParams({ include_groups: 'album,single', limit: '10' })); return items(r).map(a => ({ id: a.id, name: a.name, artist: names(a.artists) })); },
+
+    async devices() { const r = await api('GET', '/me/player/devices'); return (r && r.devices) || []; },
+    play: (deviceId, uris, position = 0) => api('PUT', '/me/player/play?device_id=' + encodeURIComponent(deviceId), uris ? { uris, offset: { position } } : undefined),
+    pause: deviceId => api('PUT', '/me/player/pause' + (deviceId ? '?device_id=' + encodeURIComponent(deviceId) : '')),
+    next: () => api('POST', '/me/player/next'),
+    previous: () => api('POST', '/me/player/previous'),
+    seek: ms => api('PUT', '/me/player/seek?position_ms=' + Math.max(0, Math.round(ms))),
+    playback: () => api('GET', '/me/player'),
+  };
+}

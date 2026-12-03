@@ -5,7 +5,7 @@ import { ICON } from './icons.js';
 export function createArtUi({ engine, player, onMode, onLike }) {
   const $ = id => document.getElementById(id);
   const modeBtn = $('modeBtn'), menu = $('menu'), fill = $('fill'), track = $('track');
-  const title = $('npTitle'), tPos = $('tPos'), tDur = $('tDur'), play = $('play'), like = $('npLike');
+  const title = $('npTitle'), link = $('npLink'), tPos = $('tPos'), tDur = $('tDur'), play = $('play'), like = $('npLike');
 
   $('prev').innerHTML = ICON.prev; $('next').innerHTML = ICON.next; play.innerHTML = ICON.play; like.innerHTML = ICON.heart;
   like.disabled = true;
@@ -30,7 +30,8 @@ export function createArtUi({ engine, player, onMode, onLike }) {
     title.querySelector('b').textContent = song ? song.title : 'Nothing playing';
     title.querySelector('span').textContent = song ? song.artist : '';
     document.title = song ? `${song.title} — ASCII Player` : 'ASCII Player';
-    like.disabled = !song;
+    like.disabled = !song || !!song.spotify;
+    link.hidden = !(song && song.spotify && song.url); if (!link.hidden) link.href = song.url;
   }
   showSong(null);
   player.on('track', showSong);
