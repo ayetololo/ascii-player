@@ -110,7 +110,7 @@ export function createLibraryUi({ db, queue, player, actions }) {
     if (act === 'like') { liked = liked.includes(id) ? liked.filter(x => x !== id) : [...liked, id]; await db.kvSet('liked', liked); return render(); }
     if (act === 'cancel') { ui.menuMode = 'main'; return render(); }
     if (act === 'edit' || act === 'delete') { ui.menuMode = act; return render(); }
-    if (act === 'playnext') { queue.playNext(id); ui.menuFor = null; return render(); }
+    if (act === 'playnext') { queue.playNext(id); player.queueChanged(); ui.menuFor = null; return render(); }
     if (act === 'unqueue') { await player.removeSong(id); ui.menuFor = null; return render(); }
     if (act === 'addto') {
       const p = pls.find(x => x.id === e.target.closest('[data-pl]').dataset.pl);
@@ -124,12 +124,18 @@ export function createLibraryUi({ db, queue, player, actions }) {
     }
     if (act === 'edit-save') {
       const val = n => holder.querySelector(`[name=${n}]`).value.trim();
-      const rec = await db.updateSong(id, { title: val('title') || 'Untitled', artist: val('artist') || 'Unknown artist', album: val('album') || 'Unknown album' });
+      const rec = await db.updateSong(id, { title: val('title') || 'Untitled', artist: val('artist') || 'Unknown artist', album: val('album') || 'Unknown album', lyricsMiss: 0 });
+      await actions.songEdited(id);
       player.refresh(rec); ui.menuFor = null; return reload();
     }
     if (act === 'delete-yes') { ui.menuFor = null; await actions.deleteSong(id); return reload(); }
   });
-  player.on('track', () => { if (!$('library').hidden) render(); });
+  player.on('track', () => {
+    if ($('library').hidden) return;
+    const el = document.activeElement;       // do not wipe something the person is typing
+    if (el && el.tagName === 'INPUT' && list.contains(el)) return;
+    render();
+  });
 
   return { reload, render, songCount: () => songs.length };
 }

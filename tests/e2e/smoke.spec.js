@@ -166,7 +166,7 @@ const sections = {
     assert.ok(calls.length >= 1);
     await context.close();
     // lookup succeeds -> shown and cached
-    ({ page, context, calls } = await fresh({ lrclib: { syncedLyrics: '[00:00.00]from the net\n[00:01.00]line two', plainLyrics: 'x' } }));
+    ({ page, context, calls } = await fresh({ lrclib: { trackName: 'c', duration: 1.5, syncedLyrics: '[00:00.00]from the net\n[00:01.00]line two', plainLyrics: 'x' } }));
     await importFiles(page, ['c.wav']);
     const id = (await songs(page))[0].id;
     await page.evaluate(i => window.__app.playSongs([i], 0), id);
@@ -232,6 +232,54 @@ const sections = {
     assert.equal((await songs(page)).length, 1);
     await page.click('#play');
     await page.waitForFunction(() => window.__app.player.state().pos > 0.2);
+    await context.close();
+  },
+  async review() {
+    // a batch that does not fit is refused as a whole
+    let { page, context } = await fresh();
+    await page.evaluate(() => { navigator.storage.estimate = async () => ({ usage: 0, quota: 20 * 1024 * 1024 + 30000 }); });
+    const r = await importFiles(page, ['a.wav', 'c.wav']);
+    assert.equal(r.added.length, 0);
+    assert.deepEqual(r.failed.map(f => f.reason), ['Not enough space', 'Not enough space']);
+    assert.equal((await songs(page)).length, 0);
+    await context.close();
+    // stored files that all fail to play: the player gives up instead of skipping forever
+    ({ page, context } = await fresh());
+    await importFiles(page, ['a.wav', 'c.wav']);
+    await page.evaluate(async () => {
+      const { db, queue } = window.__app;
+      for (const s of await db.allSongs()) await db.putSong(s, new Blob(['garbage'], { type: 'audio/wav' }));
+      queue.setRepeat('all');
+      window.__loads = 0; window.__app.player.on('track', t => { if (t) window.__loads++; });
+    });
+    await page.click('#closeLibrary'); await page.click('#play');
+    await page.waitForFunction(() => window.__app.player.state().song === null, null, { timeout: 8000 });
+    assert.ok(await page.evaluate(() => window.__loads) <= 6, 'bounded number of attempts');
+    await context.close();
+    // editing a song drops lyrics that were looked up for the old name
+    ({ page, context } = await fresh({ lrclib: [{ trackName: 'c', duration: 1.5, plainLyrics: 'looked up' }] }));
+    await importFiles(page, ['c.wav']);
+    const id = (await songs(page))[0].id;
+    await page.evaluate(i => window.__app.playSongs([i], 0), id);
+    await page.click('#openLyrics');
+    await page.waitForFunction(() => /looked up/.test(document.querySelector('#lyrics').textContent));
+    await page.click('#closeLyrics');
+    await openLib(page);
+    await page.click(`.row[data-id="${id}"] [data-act=more]`);
+    await page.click('.rowmenu [data-act=edit]');
+    await page.fill('.rowmenu [name=title]', 'Other');
+    await page.click('.rowmenu [data-act=edit-save]');
+    await page.waitForFunction(async i => (await window.__app.db.getSong(i)).title === 'Other', id);
+    assert.equal(await page.evaluate(i => window.__app.db.getLyrics(i), id), undefined);
+    await context.close();
+    // a half-typed playlist name survives a track change
+    ({ page, context } = await fresh());
+    await importFiles(page, ['a.wav', 'c.wav']);
+    await page.click('[data-tab=playlists]');
+    await page.fill('#newPlaylist', 'half typed');
+    await page.evaluate(async () => { const all = await window.__app.db.allSongs(); await window.__app.playSongs(all.map(s => s.id), 0); await window.__app.player.next(); });
+    await page.waitForTimeout(300);
+    assert.equal(await page.inputValue('#newPlaylist'), 'half typed');
     await context.close();
   },
 };

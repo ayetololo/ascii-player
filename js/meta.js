@@ -4,7 +4,7 @@ export const baseName = name => String(name).replace(/\.[^.]*$/, '');
 export function titleFromFilename(name) {
   let s = baseName(name).replace(/_/g, ' ');
   s = s.replace(/\s*\(\d+\)\s*$/, '');                 // "(1)" copy suffix
-  const stripped = s.replace(/^\s*\d{1,3}\s*[-.)]\s*/, ''); // leading track number
+  const stripped = s.replace(/^\s*\d{1,3}\s*[-.)]\s*(?=\D)/, ''); // leading track number, not "10.000 Nights"
   if (stripped.trim()) s = stripped;
   s = s.replace(/\s+/g, ' ').trim();
   return s || 'Untitled';

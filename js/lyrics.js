@@ -1,6 +1,7 @@
 // Finds lyrics for a song: stored (from the file or an earlier lookup) first,
 // then an online lookup at lrclib.net if allowed. Results are kept for offline.
 import { parseLrc, pickLrclib } from './lrc.js';
+import { normalize } from './meta.js';
 
 const API = 'https://lrclib.net/api';
 const RETRY_MS = 24 * 60 * 60 * 1000;
@@ -25,7 +26,14 @@ async function lookup(song, fetchFn) {
   if (known(song.artist)) q.set('artist_name', song.artist);
   const hits = await get(`${API}/search?${q}`);
   const list = Array.isArray(hits) ? hits : hits ? [hits] : [];
-  for (const h of list) { const text = pickLrclib(h); if (text) return text; }
+  for (const h of list) {
+    // Without an artist a title-only search can return a different song; require the same title and length.
+    if (!known(song.artist)) {
+      if (normalize(h.trackName ?? h.name) !== normalize(song.title)) continue;
+      if (!song.duration || !Number.isFinite(h.duration) || Math.abs(h.duration - song.duration) > 3) continue;
+    }
+    const text = pickLrclib(h); if (text) return text;
+  }
   return null;
 }
 
@@ -34,10 +42,12 @@ export async function lyricsFor(song, { db, online, enabled, fetchFn = (...a) =>
   if (stored && stored.text) return { source: stored.source, parsed: parseLrc(stored.text) };
   if (!enabled || !online) return NONE;
   if (song.lyricsMiss && now - song.lyricsMiss < RETRY_MS) return NONE;
+  const timed = (url, opts) => fetchFn(url, { ...opts, signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
   try {
-    const text = await lookup(song, fetchFn);
+    const text = await lookup(song, timed);
     if (text) { await db.putLyrics(song.id, { source: 'lrclib', text }); return { source: 'lrclib', parsed: parseLrc(text) }; }
-    await db.updateSong(song.id, { lyricsMiss: now });      // a real "not found": try again tomorrow
+    await db.updateSong(song.id, { lyricsMiss: now });
+    song.lyricsMiss = now;      // a real "not found": try again tomorrow
   } catch { /* offline or service down: not remembered, retried next time */ }
   return NONE;
 }

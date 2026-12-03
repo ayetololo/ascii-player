@@ -35,13 +35,15 @@ const lyricsView = createLyricsView({
   load: async song => lyricsFor(song, { db, online: navigator.onLine, enabled: await db.kvGet('lyricsOnline', true) }),
 });
 
-function playSongs(ids, index = 0) { levels?.ensure(); return player.playIds(ids, index); }
+function playSongs(ids, index = 0) { levels?.ensure(); player.prime(); return player.playIds(ids, index); }
 app.playSongs = playSongs;
 const library = createLibraryUi({
   db, queue, player,
   actions: {
     play: playSongs,
     async deleteSong(id) { await db.deleteSong(id); await player.removeSong(id); await refreshEmpty(); },
+    // Lyrics that were looked up online belonged to the old title/artist.
+    async songEdited(id) { const l = await db.getLyrics(id); if (l && l.source === 'lrclib') await db.deleteLyrics(id); lyricsView.refresh(); },
   },
 });
 
@@ -64,7 +66,7 @@ async function refreshEmpty() { $('empty').hidden = (await db.allSongs()).length
 
 // ----- transport -----
 $('play').onclick = async () => {
-  levels?.ensure();
+  levels?.ensure(); player.prime();
   if (await player.toggle()) return;
   const all = sortSongs(await db.allSongs());
   if (all.length) playSongs(all.map(s => s.id), 0);
@@ -85,8 +87,8 @@ function paintToggles() {
   shuffleBtn.textContent = 'SHUFFLE ' + (st.shuffle ? 'ON' : 'OFF'); shuffleBtn.setAttribute('aria-pressed', String(st.shuffle));
   repeatBtn.textContent = 'REPEAT ' + st.repeat.toUpperCase(); repeatBtn.setAttribute('aria-pressed', String(st.repeat !== 'off'));
 }
-shuffleBtn.onclick = () => { queue.setShuffle(!queue.state().shuffle); db.kvSet('shuffle', queue.state().shuffle); paintToggles(); library.render(); };
-repeatBtn.onclick = () => { queue.setRepeat(REPEATS[(REPEATS.indexOf(queue.state().repeat) + 1) % 3]); db.kvSet('repeat', queue.state().repeat); paintToggles(); };
+shuffleBtn.onclick = () => { queue.setShuffle(!queue.state().shuffle); db.kvSet('shuffle', queue.state().shuffle); paintToggles(); library.render(); player.queueChanged(); };
+repeatBtn.onclick = () => { queue.setRepeat(REPEATS[(REPEATS.indexOf(queue.state().repeat) + 1) % 3]); db.kvSet('repeat', queue.state().repeat); paintToggles(); player.queueChanged(); };
 $('lyricsOnline').onchange = e => db.kvSet('lyricsOnline', e.target.checked);
 
 // ----- adding songs -----
@@ -111,6 +113,8 @@ async function runImport(files) {
   app.lastReport = r;
 }
 for (const id of ['filePick', 'folderPick']) $(id).addEventListener('change', async e => { const files = [...e.target.files]; e.target.value = ''; await runImport(files); });
+// iPhone greys out file types it does not know (such as .lrc) when a filter is set, so no filter there.
+if (isIOS()) $('filePick').removeAttribute('accept');
 $('addSongs').onclick = $('emptyAdd').onclick = () => $('filePick').click();
 if (!isIOS() && 'webkitdirectory' in HTMLInputElement.prototype) { $('addFolder').hidden = false; $('addFolder').onclick = () => $('folderPick').click(); }
 
@@ -121,8 +125,8 @@ $('exportBackup').onclick = async () => {
   const [songs, playlists, liked] = await Promise.all([db.allSongs(), db.playlists(), db.kvGet('liked', [])]);
   const file = new File([exportBackup({ songs, playlists, liked })], 'ascii-player-backup.json', { type: 'application/json' });
   if (isIOS() && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); } catch { /* cancelled */ }
-    return;
+    try { await navigator.share({ files: [file] }); return; }
+    catch (err) { if (err && err.name === 'AbortError') return; /* otherwise fall back to a normal download */ }
   }
   const a = document.createElement('a'), url = URL.createObjectURL(file);
   a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();

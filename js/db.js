@@ -12,19 +12,27 @@ export function openDb() {
       for (const s of ['audio', 'covers', 'lyrics', 'kv']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       if (!d.objectStoreNames.contains('playlists')) d.createObjectStore('playlists', { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const d = req.result;
+      // If the browser drops the connection (iOS does this in the background), reopen on next use.
+      d.onclose = () => { dbp = null; };
+      d.onversionchange = () => { d.close(); dbp = null; };
+      resolve(d);
+    };
+    req.onerror = () => { dbp = null; reject(req.error); };
   });
   return dbp;
 }
 const wrap = req => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
 async function tx(stores, mode, fn) {
-  const d = await openDb();
+  let d = await openDb(), t;
+  try { t = d.transaction(stores, mode); }
+  catch { dbp = null; d = await openDb(); t = d.transaction(stores, mode); }   // stale connection: reopen once
   return new Promise((resolve, reject) => {
-    const t = d.transaction(stores, mode);
-    let out;
+    let out, cause = null;
     t.oncomplete = () => resolve(out);
-    t.onerror = t.onabort = () => reject(t.error || new Error('Storage error'));
+    t.onerror = e => { cause = cause || e.target?.error || null; };
+    t.onabort = () => reject(t.error || cause || new Error('Storage error'));
     Promise.resolve(fn(n => t.objectStore(n))).then(v => { out = v; }, e => { try { t.abort(); } catch {} reject(e); });
   });
 }
@@ -38,6 +46,7 @@ export const songByKey = key => tx(['songs'], 'readonly', s => wrap(s('songs').i
 export const getAudio = id => get('audio', id);
 export const getCover = id => get('covers', id);
 export const getLyrics = id => get('lyrics', id);
+export const deleteLyrics = id => tx(['lyrics'], 'readwrite', s => { s('lyrics').delete(id); });
 export const putLyrics = (id, rec) => tx(['lyrics'], 'readwrite', s => { s('lyrics').put(rec, id); });
 
 export function putSong(rec, audioBlob, coverBlob) {

@@ -6,15 +6,25 @@ import { titleFromFilename, songKey, baseName } from './meta.js';
 const LYRIC_EXT = /\.(lrc|txt)$/i;
 const HEADROOM = 20 * 1024 * 1024;
 
+const TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg; codecs=opus' };
+function looksPlayable(file) {
+  const ext = (file.name.match(/\.([^.]+)$/) || [])[1]?.toLowerCase();
+  const type = file.type || TYPES[ext] || '';
+  return !!type && new Audio().canPlayType(type) !== '';
+}
+// Resolves to the duration in seconds, 0 for "probably fine, length unknown yet",
+// or null when the device cannot play the file.
 function probeDuration(file) {
   return new Promise(resolve => {
     const a = new Audio(), url = URL.createObjectURL(file);
-    const done = v => { clearTimeout(timer); a.removeAttribute('src'); try { a.load(); } catch {} URL.revokeObjectURL(url); resolve(v); };
-    const timer = setTimeout(() => done(null), 8000);
+    const done = v => { clearTimeout(timer); a.onloadedmetadata = a.onerror = null; a.removeAttribute('src'); try { a.load(); } catch {} URL.revokeObjectURL(url); resolve(v); };
+    // Some devices do not load metadata without a tap; trust a known audio type then.
+    const timer = setTimeout(() => done(looksPlayable(file) ? 0 : null), 5000);
     a.preload = 'metadata';
-    a.onloadedmetadata = () => done(Number.isFinite(a.duration) && a.duration > 0 ? a.duration : null);
+    a.onloadedmetadata = () => done(Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (looksPlayable(file) ? 0 : null));
     a.onerror = () => done(null);
     a.src = url;
+    try { a.load(); } catch {}
   });
 }
 function readTags(file) {
@@ -44,6 +54,18 @@ export async function importFiles(fileList, onProgress = () => {}) {
   const report = { added: [], duplicates: [], failed: [], lyricsAttached: 0 };
   try { await navigator.storage?.persist?.(); } catch {}
   let outOfSpace = false;
+  // Refuse a batch that cannot fit, instead of importing half of it.
+  try {
+    const fresh = [];
+    for (const f of audio) if (!(await db.songByKey(songKey(f)))) fresh.push(f);
+    const est = await db.storageEstimate(), need = fresh.reduce((n, f) => n + f.size, 0);
+    if (fresh.length && need > est.quota - est.usage - HEADROOM) {
+      report.failed = fresh.map(f => ({ name: f.name, reason: 'Not enough space' }));
+      report.duplicates = audio.filter(f => !fresh.includes(f)).map(f => f.name);
+      onProgress(audio.length, audio.length, '');
+      return report;
+    }
+  } catch { /* fall through to the per-file checks */ }
 
   for (let i = 0; i < audio.length; i++) {
     const f = audio[i];
@@ -61,7 +83,7 @@ export async function importFiles(fileList, onProgress = () => {}) {
       const est = await db.storageEstimate();
       if (f.size > est.quota - est.usage - HEADROOM) { outOfSpace = true; report.failed.push({ name: f.name, reason: 'Not enough space' }); continue; }
       const duration = await probeDuration(f);
-      if (!duration) { report.failed.push({ name: f.name, reason: "Can't be played on this device" }); continue; }
+      if (duration === null) { report.failed.push({ name: f.name, reason: "Can't be played on this device" }); continue; }
       const tags = await readTags(f);
       const cover = coverFromTags(tags);
       const trackNo = parseInt(text(String(tags.track ?? '')), 10);

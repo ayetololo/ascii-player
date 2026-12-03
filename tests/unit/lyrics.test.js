@@ -46,3 +46,13 @@ test('found lyrics are cached', async () => {
   const r = await lyricsFor(song, { db, online: true, enabled: true, fetchFn });
   assert.equal(r.source, 'lrclib'); assert.equal(db.lyrics.get('s').text, '[00:02]hi');
 });
+test('unknown artist: only a hit with the same title and length is accepted', async () => {
+  const anon = { id: 's', title: 'Blue', artist: 'Unknown artist', album: 'Unknown album', duration: 100 };
+  const hits = [{ trackName: 'Blue Monday', duration: 100, plainLyrics: 'wrong song' }, { trackName: 'Blue', duration: 240, plainLyrics: 'wrong length' }];
+  let db = fakeDb();
+  let r = await lyricsFor(anon, { db, online: true, enabled: true, fetchFn: async () => ({ status: 200, ok: true, json: async () => hits }) });
+  assert.equal(r.source, 'none'); assert.equal(db.lyrics.size, 0);
+  db = fakeDb();
+  r = await lyricsFor({ ...anon, lyricsMiss: 0 }, { db, online: true, enabled: true, fetchFn: async () => ({ status: 200, ok: true, json: async () => [...hits, { trackName: 'blue', duration: 101, plainLyrics: 'right' }] }) });
+  assert.equal(r.source, 'lrclib'); assert.equal(db.lyrics.get('s').text, 'right');
+});

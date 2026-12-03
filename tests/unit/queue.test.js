@@ -58,3 +58,13 @@ test('remove earlier song keeps current', () => {
   const q = createQueue(); q.set(['a', 'b', 'c'], 2); q.remove('a');
   assert.equal(q.current(), 'c');
 });
+test('peekNext shows what next would return without moving', () => {
+  const q = createQueue(); q.set(['a', 'b'], 0);
+  assert.equal(q.peekNext({ auto: true }), 'b');
+  assert.equal(q.current(), 'a');
+  q.next();
+  assert.equal(q.peekNext({ auto: true }), null);
+  q.setRepeat('all'); assert.equal(q.peekNext({ auto: true }), 'a');
+  q.setRepeat('one'); assert.equal(q.peekNext({ auto: true }), 'b');
+  assert.equal(q.current(), 'b');
+});

@@ -8,6 +8,8 @@ test('titleFromFilename cleans awkward names', () => {
   assert.equal(titleFromFilename('12. Hello World.m4a'), 'Hello World');
   assert.equal(titleFromFilename('1999.mp3'), '1999');
   assert.equal(titleFromFilename('.mp3'), 'Untitled');
+  assert.equal(titleFromFilename('10.000 Nights.mp3'), '10.000 Nights');
+  assert.equal(titleFromFilename('07-Song.mp3'), 'Song');
 });
 test('baseName', () => {
   assert.equal(baseName('a.b.lrc'), 'a.b');

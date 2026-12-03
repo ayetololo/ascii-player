@@ -20,6 +20,13 @@ export function createQueue() {
       else return current() && null;
       return current();
     },
+    // What next() would return, without moving.
+    peekNext({ auto = false } = {}) {
+      if (!ids.length || index < 0) return null;
+      if (auto && repeat === 'one') return current();
+      if (index + 1 < ids.length) return ids[index + 1];
+      return repeat === 'all' ? ids[0] : null;
+    },
     prev() {
       if (!ids.length) return null;
       if (index > 0) index--; else if (index < 0) index = 0;
