@@ -56,3 +56,10 @@ test('unknown artist: only a hit with the same title and length is accepted', as
   r = await lyricsFor({ ...anon, lyricsMiss: 0 }, { db, online: true, enabled: true, fetchFn: async () => ({ status: 200, ok: true, json: async () => [...hits, { trackName: 'blue', duration: 101, plainLyrics: 'right' }] }) });
   assert.equal(r.source, 'lrclib'); assert.equal(db.lyrics.get('s').text, 'right');
 });
+test('unknown artist with "Artist - Title" as the title is looked up as that artist', async () => {
+  const db = fakeDb(), urls = [];
+  const fetchFn = async u => { urls.push(u); return { status: 200, ok: true, json: async () => ({ plainLyrics: 'found' }) }; };
+  const r = await lyricsFor({ id: 's', title: 'Daft Punk - One More Time', artist: 'Unknown artist', album: 'Unknown album', duration: 100 }, { db, online: true, enabled: true, fetchFn });
+  assert.equal(r.source, 'lrclib');
+  assert.match(urls[0], /artist_name=Daft\+Punk/); assert.match(urls[0], /track_name=One\+More\+Time/);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { titleFromFilename, songKey, normalize, searchSongs, groupBy, baseName, formatTime, formatBytes } from '../../js/meta.js';
+import { splitArtistTitle, titleFromFilename, songKey, normalize, searchSongs, groupBy, baseName, formatTime, formatBytes } from '../../js/meta.js';
 
 test('titleFromFilename cleans awkward names', () => {
   assert.equal(titleFromFilename('03 - My_Song (1).MP3'), 'My Song');
@@ -42,4 +42,12 @@ test('formatters', () => {
   assert.equal(formatTime(NaN), '0:00');
   assert.equal(formatBytes(1536), '1.5 KB');
   assert.equal(formatBytes(5 * 1024 * 1024), '5.0 MB');
+});
+test('splitArtistTitle reads "Artist - Title" names', () => {
+  assert.deepEqual(splitArtistTitle('Daft Punk - One More Time.mp3'), { artist: 'Daft Punk', title: 'One More Time' });
+  assert.deepEqual(splitArtistTitle('03 - Daft Punk - One More Time (1).mp3'), { artist: 'Daft Punk', title: 'One More Time' });
+  assert.deepEqual(splitArtistTitle('AC_DC – Thunderstruck.m4a'), { artist: 'AC DC', title: 'Thunderstruck' });
+  assert.equal(splitArtistTitle('Just A Title.mp3'), null);
+  assert.equal(splitArtistTitle('03 - Title.mp3'), null);
+  assert.equal(splitArtistTitle('- Title.mp3'), null);
 });

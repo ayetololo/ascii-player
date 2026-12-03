@@ -16,14 +16,15 @@ const fx = makeFixtures({
   'notes.pdf': Buffer.from('%PDF-1.4 not audio at all'),
   'a.lrc': '[00:00.00]first line\n[00:00.60]second line\n[00:01.20]third line\n',
   'foreign.json': '{"hello":"world"}',
+  'Neon Fox - Paper Lanterns.wav': wav(1.5, 550),
 });
 
 const server = await serve(root);
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 const errors = [];
 
-async function fresh({ lrclib = 'abort' } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1100, height: 720 }, acceptDownloads: true });
+async function fresh({ lrclib = 'abort', viewport = { width: 1100, height: 720 } } = {}) {
+  const context = await browser.newContext({ viewport, acceptDownloads: true });
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
   const calls = [];
@@ -116,8 +117,11 @@ const sections = {
     await page.click(`.row[data-id="${ids.a}"] [data-act=like]`);
     let pls = await page.evaluate(() => window.__app.db.playlists());
     assert.deepEqual(pls[0].songIds, [ids.a]);
-    await page.click('[data-tab=liked]');
+    await page.click('[data-tab=playlists]');
+    await page.click('[data-group=__liked]');
     assert.equal(await page.locator('.row[data-id]').count(), 1);
+    await page.click('[data-back]');
+    assert.equal(await page.locator('.group').count(), 2, 'liked songs and the one playlist');
     // edit
     await page.click('[data-tab=songs]');
     await page.click(`.row[data-id="${ids.c}"] [data-act=more]`);
@@ -181,7 +185,7 @@ const sections = {
     ({ page, context, calls } = await fresh());
     await importFiles(page, ['c.wav']);
     await openLib(page);
-    await page.uncheck('#lyricsOnline');
+    await page.click('#openSettings'); await page.uncheck('#lyricsOnline'); await page.click('#closeSettings');
     await page.evaluate(async () => window.__app.playSongs([(await window.__app.db.allSongs())[0].id], 0));
     await page.click('#openLyrics');
     await page.waitForSelector('#lyrics .none');
@@ -200,6 +204,7 @@ const sections = {
     await a.page.click(`.row[data-id="${ids.c}"] [data-act=more]`);
     await a.page.click('.rowmenu [data-act=addto]');
     await a.page.click(`.row[data-id="${ids.a}"] [data-act=like]`);
+    await a.page.click('#openSettings');
     const [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.click('#exportBackup')]);
     const file = path.join(path.dirname(fx['a.wav']), 'backup.json');
     await dl.saveAs(file);
@@ -280,6 +285,50 @@ const sections = {
     await page.evaluate(async () => { const all = await window.__app.db.allSongs(); await window.__app.playSongs(all.map(s => s.id), 0); await window.__app.player.next(); });
     await page.waitForTimeout(300);
     assert.equal(await page.inputValue('#newPlaylist'), 'half typed');
+    await context.close();
+  },
+  async v2() {
+    // phone-sized screen: file names give artist and title, big controls, like, shuffle, artists, auto lyrics, measured music
+    const { page, context, calls } = await fresh({ viewport: { width: 390, height: 780 }, lrclib: { trackName: 'Paper Lanterns', artistName: 'Neon Fox', duration: 1.5, syncedLyrics: '[00:00.00]fetched quietly' } });
+    await importFiles(page, ['Neon Fox - Paper Lanterns.wav', 'a.wav', 'c.wav']);
+    const list = await songs(page), fox = list.find(s => s.title === 'Paper Lanterns');
+    assert.ok(fox, 'title taken from "Artist - Title" file name');
+    assert.equal(fox.artist, 'Neon Fox');
+    for (const id of ['#play', '#prev', '#next', '#npLike']) {
+      const box = await page.locator(id).boundingBox();
+      assert.ok(box.width >= 56 && box.height >= 56, `${id} is big enough to hit (${box.width}x${box.height})`);
+    }
+    assert.ok(await page.locator('#npLike').isDisabled(), 'nothing to like yet');
+    // shuffle, then play in order
+    await page.click('#shuffleAll');
+    await page.waitForFunction(() => window.__app.player.state().song);
+    assert.equal(await page.evaluate(() => window.__app.queue.state().shuffle), true);
+    assert.equal(await page.getAttribute('#shuffleAll', 'aria-pressed'), 'true');
+    await page.click('#playAll');
+    await page.waitForFunction(() => window.__app.player.state().song?.title === 'a');
+    assert.equal(await page.evaluate(() => window.__app.queue.state().shuffle), false);
+    assert.deepEqual(await page.evaluate(() => window.__app.queue.state().ids.length), 3);
+    // artists: drill in, play, come back
+    await page.click('[data-tab=artists]');
+    await page.click('[data-group="Neon Fox"]');
+    assert.equal(await page.locator('.row[data-id]').count(), 1);
+    await page.click('.row[data-id] .rowmain');
+    await page.waitForFunction(() => window.__app.player.state().song?.title === 'Paper Lanterns');
+    await page.click('[data-back]');
+    assert.ok(await page.locator('[data-group="Neon Fox"]').isVisible());
+    // like from the now-playing panel
+    await page.click('#npLike');
+    await page.waitForFunction(id => window.__app.db.kvGet('liked', []).then(l => l.includes(id)), fox.id);
+    assert.equal(await page.getAttribute('#npLike', 'aria-pressed'), 'true');
+    await page.click('[data-tab=playlists]'); await page.click('[data-group=__liked]');
+    assert.equal(await page.locator('.row[data-id]').count(), 1);
+    // lyrics were fetched without opening the panel, and the song's sound was measured and stored
+    await page.waitForFunction(id => window.__app.db.getLyrics(id).then(l => l && /fetched quietly/.test(l.text)), fox.id);
+    assert.ok(calls.some(u => /artist_name=Neon\+Fox/.test(u)), 'looked up with the artist from the file name');
+    await page.waitForFunction(id => window.__app.db.getEnv(id).then(e => e && e.bands === 24 && e.data.length > 24 * 20), fox.id, { timeout: 10000 });
+    // search finds across everything, whatever section is open
+    await page.fill('#search', 'neon');
+    assert.equal(await page.locator('.row[data-id]').count(), 1);
     await context.close();
   },
 };

@@ -1,14 +1,18 @@
 // Finds lyrics for a song: stored (from the file or an earlier lookup) first,
 // then an online lookup at lrclib.net if allowed. Results are kept for offline.
 import { parseLrc, pickLrclib } from './lrc.js';
-import { normalize } from './meta.js';
+import { normalize, splitArtistTitleText } from './meta.js';
 
 const API = 'https://lrclib.net/api';
 const RETRY_MS = 24 * 60 * 60 * 1000;
-const NONE = { source: 'none', parsed: { synced: false, lines: [] } };
+// why: 'off' (lookups disabled), 'offline' (could not ask), 'miss' (asked, nothing there)
+const none = why => ({ source: 'none', why, parsed: { synced: false, lines: [] } });
 const known = v => v && !/^unknown( artist| album)?$/i.test(v);
 
-async function lookup(song, fetchFn) {
+async function lookup(original, fetchFn) {
+  // Older imports may carry "Artist - Title" in the title with no artist.
+  const named = known(original.artist) ? null : splitArtistTitleText(original.title);
+  const song = named ? { ...original, artist: named.artist, title: named.title } : original;
   const get = async url => {
     const res = await fetchFn(url, { headers: { accept: 'application/json' } });
     if (res.status === 404) return null;
@@ -40,14 +44,15 @@ async function lookup(song, fetchFn) {
 export async function lyricsFor(song, { db, online, enabled, fetchFn = (...a) => fetch(...a), now = Date.now() }) {
   const stored = await db.getLyrics(song.id);
   if (stored && stored.text) return { source: stored.source, parsed: parseLrc(stored.text) };
-  if (!enabled || !online) return NONE;
-  if (song.lyricsMiss && now - song.lyricsMiss < RETRY_MS) return NONE;
+  if (!enabled) return none('off');
+  if (!online) return none('offline');
+  if (song.lyricsMiss && now - song.lyricsMiss < RETRY_MS) return none('miss');
   const timed = (url, opts) => fetchFn(url, { ...opts, signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
   try {
     const text = await lookup(song, timed);
     if (text) { await db.putLyrics(song.id, { source: 'lrclib', text }); return { source: 'lrclib', parsed: parseLrc(text) }; }
     await db.updateSong(song.id, { lyricsMiss: now });
     song.lyricsMiss = now;      // a real "not found": try again tomorrow
-  } catch { /* offline or service down: not remembered, retried next time */ }
-  return NONE;
+  } catch { return none('offline'); /* offline or service down: not remembered, retried next time */ }
+  return none('miss');
 }
