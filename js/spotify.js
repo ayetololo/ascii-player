@@ -102,5 +102,7 @@ export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a)
     previous: () => api('POST', '/me/player/previous'),
     seek: ms => api('PUT', '/me/player/seek?position_ms=' + Math.max(0, Math.round(ms))),
     playback: () => api('GET', '/me/player'),
+    // Spotify's own measurement of a track. Refused (403) for developer apps created after November 2024.
+    analysis: trackId => api('GET', '/audio-analysis/' + encodeURIComponent(trackId)),
   };
 }

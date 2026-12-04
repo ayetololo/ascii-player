@@ -190,6 +190,7 @@ body.playing .eq i { animation-play-state: running; }
 .set.check { justify-content: flex-start; cursor: pointer; }
 .set.check input { accent-color: var(--red); width: 22px; height: 22px; flex: none; }
 #libStats { color: var(--dim); font-size: 12px; text-align: right; }
+.fine { color: var(--dim); font-size: 12px; margin: 8px 0 0; flex: none; }
 
 /* now playing */
 #now { background: var(--bg); padding: 0 var(--gr) 12px var(--gl); }

@@ -3,13 +3,14 @@ import * as db from './db.js';
 import { importFiles } from './importer.js';
 import { createQueue } from './queue.js';
 import { createPlayer } from './player.js';
-import { createLevels, isIOS } from './levels.js';
+import { createLevels, createMicLevels, isIOS } from './levels.js';
 import { analyzeBlob, MAX_ANALYZE_SECONDS } from './analyze.js';
 import { levelsAt } from './spectrum.js';
 import { synthLevels } from './synth.js';
 import { lyricsFor } from './lyrics.js';
 import { exportBackup, importBackup } from './backup.js';
-import { sortSongs, splitArtistTitleText } from './meta.js';
+import { sortSongs, splitArtistTitleText, sameSong } from './meta.js';
+import { envFromAnalysis } from './spanalysis.js';
 import { createEngine } from './visuals/engine.js';
 import rose from './visuals/rose.js';
 import signal from './visuals/signal.js';
@@ -35,7 +36,7 @@ const audio = $('audio');
 const queue = createQueue();
 const player = createPlayer({ db, queue, audio });
 const engine = createEngine($('cv'), [rose, signal, signal2, horizon, pulsar, flame, heart, rain, voidMode, cover]);
-const levels = createLevels(audio);
+const levels = createLevels(audio), mic = createMicLevels();
 
 const spotify = createSpotify({ kv: { get: db.kvGet, set: db.kvSet }, redirectUri: new URL('./', location.href).href.split(/[?#]/)[0] });
 const spotifyPlay = createSpotifyPlayback({ spotify });
@@ -188,7 +189,7 @@ function paintSpotify() {
   st.textContent = on ? 'Connected' + (spotify.userName() ? ' as ' + spotify.userName() : '') + '. Search under LIBRARY → SPOTIFY.' : 'Not connected. Online only, needs Premium.';
   st.classList.toggle('ok', on);
   if (on) spotifyPlay.warm();
-  library.render();
+  library.render(); paintArtNote();
 }
 $('spRedirect').textContent = new URL('./', location.href).href.split(/[?#]/)[0];
 $('spHow').onclick = () => { $('spotifyHelp').hidden = false; };
@@ -233,6 +234,7 @@ deck.on('track', async song => {
   if (id === shownId) return;                                   // the same song, only renamed
   shownId = id;
   prepareEnvelope(song && !song.spotify ? song : null);
+  if (song && song.spotify) prepareSpotifyEnvelope(song);
   if (song) loadLyrics(song).catch(() => {});
   paintCover();
   const blob = song && song.hasCover ? await db.getCover(song.id) : null;
@@ -267,15 +269,43 @@ window.addEventListener('resize', paintCover);
 // Each song is measured once (a table of loudness per pitch range over time) and the table is kept.
 let env = null, envJob = 0, measure = true;
 const lvOut = new Float32Array(24);
-// Spotify gives no access to its sound, so those songs get a music-like pattern instead (same for a song
-// of your own until it has been measured).
+// Spotify gives this app no access to its sound. For a Spotify song the art uses, in this order: the
+// microphone (if switched on, computers only), the measurement of the same song among your own files,
+// Spotify's own measurement (only if Spotify allows this app to have it), or else a music-like pattern.
 engine.setLevels(app.visualLevels = () => {
   const st = deck.state();
   if (!st.playing || !st.song) return null;
-  if (deck.source() === 'spotify') return synthLevels(st.song.id, st.pos, lvOut);
+  if (deck.source() === 'spotify') return (mic.on() && mic.get()) || (env ? levelsAt(env, st.pos, lvOut) : synthLevels(st.song.id, st.pos, lvOut));
   if (env) return levelsAt(env, st.pos, lvOut);
   return (levels && levels.get()) || synthLevels(st.song.id, st.pos, lvOut);
 });
+let spotifyData = 'unknown';                                    // does Spotify hand this app its sound measurements? 'yes' | 'no'
+async function prepareSpotifyEnvelope(song) {
+  const my = envJob;                                            // prepareEnvelope(null) has just started a new round
+  try {
+    const mine = (await db.allSongs()).find(s => sameSong(s, song));
+    const kept = mine ? await db.getEnv(mine.id) : null;
+    if (my !== envJob) return;
+    if (kept) { env = kept; app.artSource = 'own file'; return paintArtNote(); }
+    if (spotifyData !== 'no' && navigator.onLine) {
+      try {
+        const made = envFromAnalysis(await spotify.analysis(song.id.replace(/^sp:/, '')));
+        spotifyData = 'yes';
+        if (my === envJob && made) { env = made; app.artSource = 'spotify data'; return paintArtNote(); }
+      } catch (e) { if (e.status === 403 || e.status === 401) spotifyData = 'no'; }
+    }
+    if (my === envJob) { app.artSource = 'pattern'; paintArtNote(); }
+  } catch (e) { console.warn(e); }
+}
+function paintArtNote() {
+  const el = $('spArtNote'), on = spotify.connected();
+  el.hidden = !on;
+  if (!on) return;
+  el.textContent = mic.on() ? 'Art for Spotify songs: follows the real sound through the microphone.'
+    : spotifyData === 'yes' ? 'Art for Spotify songs: follows the real music (Spotify shares its sound data with your app).'
+    : spotifyData === 'no' ? 'Art for Spotify songs: a music-like pattern. Spotify refuses to give newer apps the sound data. A song you also have as your own file uses the real measurement.'
+    : 'Art for Spotify songs: uses the real music when Spotify allows it, otherwise a music-like pattern.';
+}
 async function prepareEnvelope(song) {
   const my = ++envJob;
   env = null;
@@ -306,6 +336,19 @@ const repeatBtn = $('repeatBtn'), REPEATS = ['off', 'all', 'one'], REPEAT_TEXT =
 function paintRepeat() { const r = queue.state().repeat; repeatBtn.textContent = REPEAT_TEXT[r]; repeatBtn.setAttribute('aria-pressed', String(r !== 'off')); }
 repeatBtn.onclick = () => { queue.setRepeat(REPEATS[(REPEATS.indexOf(queue.state().repeat) + 1) % 3]); db.kvSet('repeat', queue.state().repeat); paintRepeat(); player.queueChanged(); };
 $('lyricsOnline').onchange = e => db.kvSet('lyricsOnline', e.target.checked);
+// art detail: FULL or LIGHT
+function paintDetail(kind) { engine.setDetail(kind); $('detailBtn').textContent = kind === 'light' ? 'LIGHT' : 'FULL'; $('detailBtn').setAttribute('aria-pressed', String(kind === 'light')); paintCover(); }
+$('detailBtn').onclick = async () => { const kind = (await db.kvGet('detail', 'full')) === 'light' ? 'full' : 'light'; await db.kvSet('detail', kind); paintDetail(kind); };
+// the art listening through the microphone (computers only)
+$('micRow').hidden = !mic.supported();
+async function setMic(on, quiet = false) {
+  if (on) { try { await mic.start(); } catch { on = false; if (!quiet) note('The microphone was not allowed, so the art cannot listen.'); } }
+  else mic.stop();
+  $('micBtn').textContent = on ? 'ON' : 'OFF'; $('micBtn').setAttribute('aria-pressed', String(on));
+  paintArtNote();
+  return on;
+}
+$('micBtn').onclick = async () => db.kvSet('micArt', await setMic(!mic.on()));
 
 // ----- adding songs -----
 const report = $('importReport');
@@ -388,6 +431,8 @@ $('backupPick').addEventListener('change', async e => {
     queue.setShuffle(await db.kvGet('shuffle', false));
     queue.setRepeat(await db.kvGet('repeat', 'off'));
     $('lyricsOnline').checked = await db.kvGet('lyricsOnline', true);
+    paintDetail(await db.kvGet('detail', 'full'));
+    if (mic.supported() && await db.kvGet('micArt', false)) setMic(true, true);
     paintRepeat();
     measure = (await db.kvGet('measuring', 0)) < 2;
     if (!(await db.kvGet('namesSplit', false))) {               // once: songs added before file names were understood

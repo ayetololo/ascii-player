@@ -106,6 +106,14 @@
         <span>When the list ends</span>
         <button type="button" id="repeatBtn">REPEAT OFF</button>
       </div>
+      <div class="set">
+        <span>Art detail<small id="detailNote">FULL is sharpest. LIGHT is easier on battery and older devices.</small></span>
+        <button type="button" id="detailBtn">FULL</button>
+      </div>
+      <div class="set" id="micRow" hidden>
+        <span>Art listens to Spotify songs<small>Uses the microphone so the art follows the real sound from your speakers. Nothing is recorded or sent.</small></span>
+        <button type="button" id="micBtn" aria-pressed="false">OFF</button>
+      </div>
       <label class="set check"><input type="checkbox" id="lyricsOnline" checked> <span>Find lyrics automatically<small>Sends the song's title and artist to lrclib.net</small></span></label>
       <div class="set">
         <span>Playlists and likes<small>Save them to a file, or load them from one</small></span>
@@ -121,6 +129,7 @@
         <span class="pair"><button type="button" id="spHow">HOW</button><button type="button" id="spConnect">CONNECT</button></span>
       </div>
       <input id="spClientId" placeholder="paste your Spotify Client ID here" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Spotify Client ID">
+      <p id="spArtNote" class="fine" hidden></p>
       <div class="set"><span>On this device</span><span id="libStats"></span></div>
     </section>
   </main>

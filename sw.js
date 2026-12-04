@@ -4,7 +4,7 @@ const CACHE = 'ascii-player-v7';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/analyze.js', 'js/app.js', 'js/backup.js', 'js/db.js', 'js/importer.js', 'js/levels.js', 'js/lrc.js', 'js/lyrics.js',
-  'js/meta.js', 'js/player.js', 'js/queue.js', 'js/spectrum.js', 'js/spotify.js', 'js/spotifyplayer.js', 'js/synth.js',
+  'js/meta.js', 'js/player.js', 'js/queue.js', 'js/spanalysis.js', 'js/spectrum.js', 'js/spotify.js', 'js/spotifyplayer.js', 'js/synth.js',
   'js/ui/art.js', 'js/ui/icons.js', 'js/ui/library.js', 'js/ui/lyricsview.js', 'js/ui/spotifyview.js',
   'js/visuals/cover.js', 'js/visuals/engine.js', 'js/visuals/flame.js', 'js/visuals/heart.js', 'js/visuals/horizon.js', 'js/visuals/pulsar.js', 'js/visuals/rain.js',
   'js/visuals/rose.js', 'js/visuals/signal.js', 'js/visuals/signal2.js', 'js/visuals/void.js',

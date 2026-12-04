@@ -41,7 +41,10 @@ export function createEngine(canvas, modeList) {
     return Math.exp(-p * 1.6) * ctx.energy * (0.15 + 0.6 * w + 0.25 * beat);
   };
   let levels = null, mode = modes.keys().next().value, t = reduced ? 9 : 0, target = 1, last = 0, running = false, raf = 0;
-  let atlas = null, cwp = 0, chp = 0, ox = 0, cost = 0, skip = false;
+  let atlas = null, cwp = 0, chp = 0, ox = 0, cost = 0, frameNo = 0;
+  // Keeping it smooth on slower devices: `scale` makes the characters bigger (fewer to draw). It starts at the
+  // chosen detail and grows by itself when a scene stays too heavy; `light` also halves the frame rate.
+  let base = 1, scale = 1, light = false, heavyFor = 0;
 
   function buildAtlas() {
     atlas = document.createElement('canvas');
@@ -62,7 +65,7 @@ export function createEngine(canvas, modeList) {
     if (!r.width || !r.height) return;
     g.W = r.width; g.H = r.height;
     canvas.width = Math.round(g.W * dpr); canvas.height = Math.round(g.H * dpr);
-    const w = Math.max(5, Math.round(Math.max(3.2, Math.min(5, g.W / 240)) * dpr)), h = Math.round(w * 1.85);
+    const w = Math.max(5, Math.round(Math.max(3.2, Math.min(5, g.W / 240)) * dpr * scale)), h = Math.round(w * 1.85);
     if (w !== cwp || h !== chp || !atlas) { cwp = w; chp = h; buildAtlas(); }
     g.cw = cwp / dpr; g.ch = chp / dpr;
     g.cols = Math.floor(canvas.width / cwp); g.rows = Math.floor(canvas.height / chp);
@@ -106,8 +109,12 @@ export function createEngine(canvas, modeList) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     ctx.energy += (target - ctx.energy) * Math.min(1, dt * 4);
     t += dt * (0.2 + 0.8 * ctx.energy);
-    skip = cost > 11 && !skip;                              // a heavy scene on a slow device: draw every other frame
-    if (!skip) { const a = performance.now(); draw(); cost += (performance.now() - a - cost) * 0.1; }
+    const every = cost > 22 ? 3 : cost > 9 || light ? 2 : 1;   // a heavy scene on a slow device: draw every 2nd or 3rd frame
+    if (++frameNo % every === 0) {
+      const a = performance.now(); draw(); cost += (performance.now() - a - cost) * 0.1;
+      heavyFor = cost > 13 ? heavyFor + 1 : Math.max(0, heavyFor - 2);
+      if (heavyFor > 40 && scale < base * 1.75) { scale *= 1.2; heavyFor = 0; cost *= 0.7; resize(); }   // still heavy: fewer, bigger characters
+    }
     if (!reduced) raf = requestAnimationFrame(frame);
   }
   function kick() { if (running && !raf && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(frame); } }
@@ -119,7 +126,10 @@ export function createEngine(canvas, modeList) {
     modes: () => [...modes.keys()],
     label: name => ((modes.get(name) || {}).label || name).toUpperCase(),
     mode: () => mode,
-    setMode(name) { if (modes.has(name)) { mode = name; if (!reduced) t = 0; if (reduced && running) draw(); } },
+    setMode(name) { if (modes.has(name)) { mode = name; heavyFor = 0; if (scale !== base) { scale = base; resize(); } if (!reduced) t = 0; if (reduced && running) draw(); } },
+    // 'full' or 'light' (bigger characters and half the frame rate: easier on battery and older devices)
+    setDetail(kind) { light = kind === 'light'; base = scale = light ? 1.3 : 1; heavyFor = 0; resize(); },
+    detail: () => ({ light, scale }),
     setEnergy(v) { target = v; },
     setLevels(fn) { levels = fn; },
     // A real picture is shown in the middle (its side as a share of the smaller screen side): modes draw around it.

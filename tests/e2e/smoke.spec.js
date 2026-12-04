@@ -364,6 +364,15 @@ const sections = {
     assert.ok(calls.some(u => /artist_name=Neon\+Fox/.test(u)), 'looked up with the artist from the file name');
     await page.waitForFunction(id => window.__app.db.getEnv(id).then(e => e && e.bands === 24 && e.data.length > 24 * 20), fox.id, { timeout: 10000 });
     // search finds across everything, whatever section is open
+    // art detail: LIGHT draws fewer, bigger characters, and the choice is kept
+    await page.click('#openSettings');
+    const colsFull = await page.evaluate(() => window.__app.engine.detail().scale);
+    await page.click('#detailBtn');
+    await page.waitForFunction(() => document.getElementById('detailBtn').textContent === 'LIGHT');
+    assert.ok(await page.evaluate(s => { const d = window.__app.engine.detail(); return d.light && d.scale > s; }, colsFull));
+    await page.waitForFunction(() => window.__app.db.kvGet('detail').then(v => v === 'light'));
+    assert.ok(await page.locator('#micRow').isVisible(), 'a computer can let the art listen');
+    await page.click('#closeSettings');
     await page.fill('#search', 'neon');
     assert.equal(await page.locator('.row[data-id]').count(), 1);
     // songs added by the first version kept "Artist - Title" as the title: tidied once on start
@@ -393,7 +402,7 @@ const sections = {
       pause() { this.paused = true; this.push(); return Promise.resolve(); }
       nextTrack() { window.__nexted = true; return Promise.resolve(); } previousTrack() { return Promise.resolve(); } seek() { return Promise.resolve(); }
     } }; window.onSpotifyWebPlaybackSDKReady();`;
-    async function world({ sdk }) {
+    async function world({ sdk, analysis = false }) {
       const f = await fresh();
       const seen = { play: [], token: [], paused: 0 };
       await f.context.route('https://accounts.spotify.com/authorize**', route => {
@@ -413,6 +422,8 @@ const sections = {
         if (u.pathname === '/v1/me/player/devices') return json({ devices: [{ id: 'phone', name: 'My iPhone', is_active: true, is_restricted: false }] });
         if (u.pathname === '/v1/me/player/play') { seen.play.push({ device: u.searchParams.get('device_id'), body: req.postData() ? JSON.parse(req.postData()) : null }); return route.fulfill({ status: 204, headers: CORS }); }
         if (u.pathname === '/v1/me/player/pause') { seen.paused++; return route.fulfill({ status: 204, headers: CORS }); }
+        // Spotify refuses its sound measurements to newer apps (403); older apps still get them
+        if (u.pathname.startsWith('/v1/audio-analysis/')) return analysis ? json({ track: { duration: 180 }, beats: [{ start: 0 }, { start: 0.5 }], segments: Array.from({ length: 360 }, (_, i) => ({ start: i * 0.5, duration: 0.5, loudness_start: -30, loudness_max: -5, loudness_max_time: 0.05, pitches: Array(12).fill(0.5), timbre: [40, 30] })) }) : json({ error: { status: 403, message: 'Forbidden' } }, 403);
         if (u.pathname === '/v1/me/player') return json({ is_playing: true, progress_ms: 5000, item: TRACKS[0] });
         return json({ error: { status: 404, message: 'not mocked: ' + u.pathname } }, 404);
       });
@@ -467,6 +478,8 @@ const sections = {
       return a.length === 24 && a.some(v => v > 0.05) && a.some((v, i) => Math.abs(v - b[i]) > 0.01);
     });
     assert.ok(moving, 'the visuals get levels for a Spotify song');
+    await w.page.waitForFunction(() => window.__app.artSource === 'pattern');
+    assert.match(await w.page.textContent('#spArtNote'), /music-like pattern/, 'settings say plainly what the art follows');
     await w.page.click('#modeBtn'); await w.page.click('#menu button[data-m=signal]');
     assert.ok(await w.page.locator('#bigCover').isHidden());
     await w.page.click('#openLibrary');
@@ -504,7 +517,7 @@ const sections = {
     await w.context.close();
 
     // 2. the browser cannot play Spotify itself: it drives the open Spotify app instead
-    w = await world({ sdk: false });
+    w = await world({ sdk: false, analysis: true });
     await connect(w.page);
     await w.page.click('#spList [data-play="1"]');
     await w.page.waitForFunction(() => /My iPhone/.test(document.getElementById('note').textContent));
@@ -514,6 +527,9 @@ const sections = {
     await w.page.click('#play');
     await w.page.waitForFunction(() => !window.__app.deck.state().playing);
     assert.equal(w.seen.paused, 1);
+    // this app is given Spotify's own measurements: the art follows the real music
+    await w.page.waitForFunction(() => window.__app.artSource === 'spotify data');
+    assert.match(await w.page.textContent('#spArtNote'), /real music/);
     await w.context.close();
   },
 };

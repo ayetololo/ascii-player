@@ -60,8 +60,20 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
 - Visuals follow the real music: each stored song is decoded once off the playback path
   (`js/analyze.js`, `js/spectrum.js`) into a 24-band, 30 fps table kept in IndexedDB. A guard switches
   measuring off if the app was killed twice while measuring (`measuring` counter in the kv store).
-- Spotify songs (and own songs not measured yet) get a music-like pattern from `js/synth.js` (tempo, drums,
-  sections derived from the track id), because Spotify gives no access to its audio. It is not the real sound.
+- Spotify songs: the art tries three ways to follow the real music, in this order (`prepareSpotifyEnvelope`
+  in `js/app.js`; the result is shown under SETTINGS → Spotify, `#spArtNote`):
+  1. the same song exists as an own, measured file (`sameSong` in `js/meta.js`: title, first artist, length
+     within 4 s) → its stored table is used;
+  2. Spotify's audio-analysis data (`js/spanalysis.js` turns it into the same table). Spotify refuses this
+     (403) to apps registered since 2024-11-27, so for this person it will almost certainly say no;
+  3. otherwise a music-like pattern from `js/synth.js` (tempo, drums, sections derived from the track id).
+     It is not the real sound.
+  On computers only: SETTINGS → "Art listens to Spotify songs" uses the microphone (`createMicLevels` in
+  `js/levels.js`) so the art follows what the speakers play. Not offered on iPhone (the microphone changes
+  the audio session there and is cut off when the app is in the background).
+- Performance: the engine measures its own draw cost, skips frames (every 2nd or 3rd) and makes the
+  characters coarser step by step when a mode stays too slow. SETTINGS → "Art detail" FULL / LIGHT
+  (LIGHT = larger characters, half frame rate; kv key `detail`).
 - Spotify covers: shown as the untouched picture (small next to the title and in search results; large in
   COVER mode with the characters glowing around it), linked to the song on Spotify.
 - Install help: an INSTALL APP button (top of the art screen and in settings), shown only in a browser tab.
@@ -72,7 +84,7 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
 
 ## Verified, and not verified
 
-Verified here (desktop Chromium, automated): `npm test` = 48 unit tests + 9 browser sections, including a
+Verified here (desktop Chromium, automated): `npm test` = 51 unit tests + 9 browser sections, including a
 simulated Spotify (login redirect, token exchange, search, in-app playback, fallback to a remote device).
 Upgrade from the first published version keeps songs and likes (`tools/dev/upgrade.mjs`).
 Live files matched the tested build after the last publish.
@@ -89,7 +101,7 @@ the Spotify app shows up in ASCII Player).
    browser and offers COPY LINK.
 2. iPhone: do lyrics show up now, and do they stay clear of the play controls? (They overlapped on phone and
    PC; could not be reproduced in Chromium, fixed on suspicion: `scrollIntoView` replaced, fade masks added.)
-3. iPhone: are the new modes smooth (HORIZON is the heaviest)?
+3. iPhone: are the new modes smooth (ROSE, SIGNAL 2 and HORIZON are the heaviest)? Does LIGHT help?
 4. Spotify on iPhone: does sound play inside the app, or only through the Spotify app? Do covers show?
 
 ## Next steps, in order
@@ -109,8 +121,8 @@ the Spotify app shows up in ASCII Player).
   not possible legally; say so plainly when it comes up.
 - Spotify developer rules: do not alter album covers (COVER mode must never ASCII-fy Spotify artwork), link
   tracks back to Spotify, personal non-commercial use only. One grey area was disclosed to the person: the
-  policy forbids synchronising recordings with "visual media"; the art does not follow Spotify audio (it
-  moves to a generated pattern, see `js/synth.js`).
+  policy forbids synchronising recordings with "visual media"; by default the art moves to a generated
+  pattern (`js/synth.js`), and can follow the person's own copy of the song or the microphone (see above).
 - SIGNAL stays as it is unless the person asks otherwise; experiments go into separate modes.
 - No Web Audio on the playback path on iPhone (it can stop playback when the screen locks). Offline decoding
   for measuring is separate and guarded.

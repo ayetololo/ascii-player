@@ -10,7 +10,7 @@ let ys = new Float32Array(0), hor = new Int16Array(0);        // one line's ridg
 let lastT = Infinity, pushT = 0, sinceRed = 99;
 
 function listen(ctx, t) {                                     // the sound right now as one ridge: low notes near the middle, flat ends
-  const gain = 0.5 + ctx.loud + 0.6 * ctx.kick, calm = 1 - Math.min(1, ctx.energy), quiet = 1 - 0.75 * calm;
+  const gain = 0.5 + ctx.loud + 0.6 * ctx.kick, quiet = 0.25 + 0.75 * Math.min(1, ctx.energy), calm = ctx.lv ? 1 - quiet : 1;
   for (let k = 0; k < K; k++) {
     const u = k / (K - 1) * 2 - 0.96, c = Math.abs(u);        // a little off-centre and lopsided, like the real thing
     const p = Math.min(1, u < 0 ? Math.pow(c / 0.46, 1.1) : Math.pow(c / 0.7, 1.9)), env = smooth((0.68 - c) / 0.5);
