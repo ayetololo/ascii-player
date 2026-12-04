@@ -35,7 +35,8 @@ export function createLyricsView({ player, load }) {
     active = i;
     body.querySelectorAll('.line.active').forEach(el => el.classList.remove('active'));
     const el = body.querySelector(`.line[data-i="${i}"]`);
-    if (el) { el.classList.add('active'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    // Scroll only the lyrics box itself. (scrollIntoView can also push the whole screen up, over the play buttons.)
+    if (el) { el.classList.add('active'); body.scrollTo({ top: el.offsetTop - (body.clientHeight - el.offsetHeight) / 2, behavior: 'smooth' }); }
   }
   body.addEventListener('click', e => {
     if (e.target.closest('.retry')) return show(player.state().song, true);

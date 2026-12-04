@@ -5,8 +5,18 @@ export default {
   name: 'cover',
   render(g, t, ctx) {
     const cv = ctx.cover;
-    if (!cv) return renderRose(g, t, ctx);
     const { cols, rows, cw, ch, W, H, put } = g;
+    if (ctx.frame) {                                        // the real cover is shown as a picture: the sound glows out from its edges
+      const half = Math.min(W, H) * ctx.frame / 2, gap = Math.min(cw, ch) * 1.5, cx = cols / 2, cy = rows / 2;
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+        const dx = (x + 0.5 - cx) * cw, dy = (y + 0.5 - cy) * ch, d = Math.max(Math.abs(dx), Math.abs(dy)) - half - gap;
+        if (d < 0) continue;
+        const v = ctx.level(Math.abs(Math.atan2(dx, -dy)) / Math.PI * 0.85), len = 3 + v * v * half * (1.05 + 0.7 * ctx.kick) + v * half * 0.15;
+        if (d < len) { const b = 1 - d / len; put(y * cols + x, 0.15 + 0.8 * b * b, Math.max(1, Math.round((0.15 + 0.7 * b) * RN)), b > 0.62 ? TINT.red : TINT.neutral); }
+      }
+      return;
+    }
+    if (!cv) return renderRose(g, t, ctx);
     const side = Math.min(W, H) * 0.84, w = Math.floor(side / cw), h = Math.floor(side / ch);
     const x0 = ((cols - w) / 2) | 0, y0 = ((rows - h) / 2) | 0, { n, data } = cv, reveal = Math.min(1, t / 1.5);
     for (let y = 0; y < h; y++) {

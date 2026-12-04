@@ -64,3 +64,13 @@ export function formatBytes(n) {
   let i = 0; while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
   return (i ? n.toFixed(1) : String(n)) + ' ' + units[i];
 }
+
+// Is a track from elsewhere (Spotify) the same recording as one of your own songs?
+// Same title once "(feat. …)" and "- Remastered" tails are dropped, same first artist, about the same length.
+const core = s => normalize(s).replace(/\s*[([].*$/, '').replace(/\s+-\s+.*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const firstArtist = s => core(String(s ?? '').split(/,|&| feat| ft\.? | x /i)[0]);
+export function sameSong(mine, other) {
+  if (!mine || !other || !mine.duration || !other.duration || Math.abs(mine.duration - other.duration) > 4) return false;
+  const t = core(mine.title);
+  return !!t && t === core(other.title) && !!firstArtist(mine.artist) && firstArtist(mine.artist) === firstArtist(other.artist);
+}
