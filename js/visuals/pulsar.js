@@ -47,8 +47,8 @@ export default {
 
     // layout: lines two rows apart, the stack centred, a plot that stays poster-shaped on a wide screen
     const N = Math.max(8, Math.min(MAXN, Math.floor(rows * 0.78 / 2))), sp = Math.max(2, Math.floor(rows * 0.74 / N)), span = sp * (N - 1);
-    const cx = cols / 2, HW = Math.min(0.41 * W, 0.56 * H) / cw, yF = Math.min(rows - 3, Math.round((rows + span + sp * 5) / 2));
-    const maxH = Math.max(2, Math.min(sp * 9, (yF - span - 1) / 0.66));
+    const cx = cols / 2, HW = Math.min(0.41 * W, 0.58 * H) / cw, yF = Math.min(rows - 3, Math.round((rows + span + sp * 5) / 2));
+    const maxH = Math.max(2, Math.min(sp * 8, (yF - span - 1) / 0.66));
     hor.fill(rows);
 
     for (let i = 0; i < N; i++) {                             // front to back, so nearer ridges hide what lies behind them

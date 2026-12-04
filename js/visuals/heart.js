@@ -65,10 +65,10 @@ export default {
       const v = (cy - (y + 0.5) * ch) / S;
       for (let x = x0; x <= x1; x++) {
         const u = ((x + 0.5) * cw - cx) / S, ox = u * Rx + v * Ux, oy = u * Ry + v * Uy, oz = v * Uz;
-        let d = -1.28, f = 1;
-        for (; d < 1.28; d += 0.08) { f = inside(ox + d * Fx, oy + d * Fy, oz + d * Fz); if (f < 0) break; }
+        let d = -1.26, f = 1;                                               // walk the sight line until it enters the heart
+        for (; d < 1.26; d += 0.06) { f = inside(ox + d * Fx, oy + d * Fy, oz + d * Fz); if (f < 0) break; }
         if (f >= 0) continue;
-        let lo = d - 0.08;
+        let lo = d - 0.06;                                                  // then close in on the exact surface point
         for (let n = 0; n < 6; n++) { const m = (lo + d) / 2; if (inside(ox + m * Fx, oy + m * Fy, oz + m * Fz) < 0) d = m; else lo = m; }
         // the normal, from the same surface written as  x² + 9/4·y² + z² − 1 = z·∛(x² + 9/80·y²)  (smooth where z = 0)
         const px = ox + d * Fx, py = oy + d * Fy, pz = oz + d * Fz, c = Math.cbrt(px * px + 0.1125 * py * py + 1e-5), k = pz / (3 * c * c);
@@ -91,8 +91,9 @@ export default {
     // it bulges where the music is loud (bass at the bottom tip, treble up in the cleft)
     for (let k = 0; k < NB; k++) {
       const d = clock - beatAt[k];
-      if (!ringOn[k] || d > 1.7) continue;
-      const r = 0.92 + 0.85 * d, fade = (0.25 + 0.75 * beatAmp[k]) * Math.min(1, d / 0.3) * (1 - d / 1.7), round = 0.7 * Math.min(1, (r - 0.9) / 1.6);
+      const r = 0.95 + 0.85 * d;                                            // it appears a little way off the surface, never hugging it
+      if (!ringOn[k] || d > 1.7 || r < 1.1) continue;
+      const fade = (0.25 + 0.75 * beatAmp[k]) * Math.min(1, (r - 1.1) / 0.25) * (1 - d / 1.7), round = 0.7 * Math.min(1, (r - 0.9) / 1.6);
       const N = Math.ceil(r * S0 * 6.6 / (2 * cw));
       for (let j = 0; j < N; j++) {
         const q = j / N, l = ctx.level(Math.abs(2 * q - 1)), e = EDGE[Math.round(q * 360)];

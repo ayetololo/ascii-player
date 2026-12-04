@@ -3,7 +3,7 @@
 import { RN, G, TINT, hash, smooth } from './engine.js';
 
 const NH = 96, MAXS = 240, BED = '.:*#%@&';
-let cols = 0, rows = 0, heat, cmap, base, cool, wind, lastT = Infinity, acc = 0, scroll = 0, spots = 0, seed = 7, kickWas = 0, flare = 0, pow = 0.2, next = 0;
+let cols = 0, rows = 0, heat, cmap, base, lev, cool, wind, lastT = Infinity, acc = 0, scroll = 0, spots = 0, seed = 7, kickWas = 0, flare = 0, pow = 0.2, next = 0;
 const sp = new Float32Array(MAXS * 5);                       // sparks: x, y, vx, vy, life
 const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return (seed >>> 8) / 16777216; };
 
@@ -15,7 +15,7 @@ function noise(x, y, py, s) {                                // smooth noise tha
 function setup(g) {
   cols = g.cols; rows = g.rows;
   heat = new Float32Array(cols * (rows + 1)); cmap = new Float32Array(cols * NH);
-  base = new Float32Array(cols); cool = new Float32Array(cols); wind = new Float32Array(cols);
+  base = new Float32Array(cols); lev = new Float32Array(cols); cool = new Float32Array(cols); wind = new Float32Array(cols);
   const fx = Math.max(7, cols / 14);
   for (let y = 0; y < NH; y++) for (let x = 0; x < cols; x++)   // the cooling map: cold pockets that tear the flame into tongues
     { const u = (x + fx * 0.7 * Math.sin(y * 0.1963 + x * 0.045)) / fx; cmap[y * cols + x] = 0.62 * noise(u, y / 12, 8, 3) + 0.38 * noise(u * 2.3, y / 6, 16, 7); }
@@ -25,7 +25,7 @@ function step(t) {                                           // one tick: every 
   for (let x = 0, s = rows * cols, m = (spots | 0) * cols; x < cols; x++)                         // the base: hot spots that come and go
     heat[s + x] = base[x] * (0.5 + 0.5 * smooth(cmap[m + x] * 2.5 - 0.75));
   for (let y = 0; y < rows; y++) {
-    const o = y * cols, b = o + cols, cm = ((y + scroll) % NH) * cols, wy = 0.55 + 0.45 * Math.sin(y * 0.19 - t * 2.3), high = 1 + 2 * smooth(1 - y / (rows * 0.3));
+    const o = y * cols, b = o + cols, cm = ((y + scroll) % NH) * cols, wy = 0.55 + 0.45 * Math.sin(y * 0.19 - t * 2.3), up = Math.max(0, 1 - y / (rows * 0.5)), high = 1 + 4 * up * up;
     for (let x = 0; x < cols; x++) {
       let sx = x + Math.floor(wind[x] * wy + rnd());
       if (sx < 1) sx = 1; else if (sx > cols - 2) sx = cols - 2;
@@ -47,7 +47,7 @@ export default {
     if (g.cols < 8 || g.rows < 8) return;
     if (g.cols !== cols || g.rows !== rows) { setup(g); lastT = Infinity; }
     let dt = t - lastT; if (!(dt > 0) || dt > 0.1) dt = t < lastT ? 0 : 0.016;
-    if (t < lastT) { heat.fill(0); base.fill(0); sp.fill(0); acc = 0; pow = 0.2; }
+    if (t < lastT) { heat.fill(0); lev.fill(0); sp.fill(0); acc = 0; pow = 0.2; }
     lastT = t;
     const { put, bright } = g, cx = (cols - 1) / 2, kick = ctx.kick, live = smooth((ctx.energy - 0.1) / 0.9), top = Math.ceil(rows * 0.08);
     // how hard it burns: slow loudness sets the height, the width opens up when music plays
@@ -56,11 +56,12 @@ export default {
     flare = Math.max(kick, flare * Math.exp(-dt * 5));                                                       // a hit flares up at once and dies down slower
     const ease = Math.min(1, dt * 14), lean = 0.25 * Math.sin(t * 0.53) + 0.15 * Math.sin(t * 1.31);
     for (let x = 0; x < cols; x++) {
-      const c = Math.abs(x - cx) / half, env = c < 1 ? Math.pow(1 - c * c, 2) : 0, lvl = ctx.level(c * 0.9);
-      const h = Math.min(0.88, env * pow * (0.6 + 0.6 * lvl * live) * (1 + 0.5 * flare * (1 - 0.6 * c)));   // flame height here, as a part of the grid
-      const hot = smooth(env * 5) * (0.8 + 0.2 * env + 0.3 * (1 - live) + 0.35 * lvl * live + 0.35 * flare);                    // heat at the base
-      base[x] += (hot - base[x]) * ease;
-      cool[x] += (Math.max(0.3, base[x]) / (rows * h + 2) - cool[x]) * ease;
+      const c = Math.abs(x - cx) / half, env = c < 1 ? Math.pow(1 - c, 1.6) : 0, lvl = ctx.level(c * 0.9) * live;
+      lev[x] += (lvl - lev[x]) * (lvl > lev[x] ? ease : ease * 0.2);                                         // the spectrum, quick up and slow down
+      const h = Math.min(0.86, env * pow * (0.5 + 0.7 * lev[x])) * (1 + 0.2 * flare);                        // flame height here, as a part of the grid
+      const hot = smooth(env * 5) * (0.8 + 0.2 * env + 0.3 * (1 - live) + 0.35 * lev[x]);                    // heat at the base
+      base[x] = hot * (1 + 0.5 * flare * (1 - 0.5 * c));
+      cool[x] = Math.max(0.3, hot) / (rows * h + 2);
       wind[x] = lean + 0.6 * Math.sin(x * 0.13 + t * 1.9) + 0.4 * Math.sin(x * 0.047 - t * 1.2) + 0.45 * (x - cx) / half;
     }
     acc = Math.min(4, acc + dt * rows * 0.55);
