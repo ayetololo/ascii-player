@@ -18,6 +18,7 @@
 <div id="app">
   <main id="stage">
     <canvas id="cv" aria-label="Animated ASCII art"></canvas>
+    <a id="bigCover" target="_blank" rel="noopener" hidden><img alt="Album cover"></a>
     <div class="top">
       <button type="button" id="openLibrary">LIBRARY</button>
       <button type="button" id="installApp" hidden>INSTALL APP</button>
@@ -42,43 +43,44 @@
           <button type="button" id="openSettings">SETTINGS</button>
         </span>
       </div>
-      <input type="search" id="search" placeholder="search songs and artists" autocomplete="off" aria-label="Search songs">
-      <nav id="tabs" aria-label="Library sections">
-        <button type="button" data-tab="songs">SONGS</button>
-        <button type="button" data-tab="artists">ARTISTS</button>
-        <button type="button" data-tab="playlists">PLAYLISTS</button>
-        <button type="button" data-tab="spotify" id="spTab" hidden>SPOTIFY</button>
-      </nav>
+      <input type="search" id="search" placeholder="search your songs" autocomplete="off" aria-label="Search songs">
+      <nav id="tabs" aria-label="Library sections"></nav>
       <div id="importReport" class="report" hidden></div>
       <div id="listHead" hidden>
-        <button type="button" id="playAll">PLAY</button>
-        <button type="button" id="shuffleAll" aria-pressed="false">SHUFFLE</button>
+        <button type="button" id="playAll"></button>
+        <button type="button" id="shuffleAll" aria-pressed="false"></button>
         <span id="listCount"></span>
       </div>
       <div id="list"></div>
       <div id="spList" hidden></div>
     </section>
+    <div id="sheet" hidden>
+      <div class="scrim" data-close></div>
+      <div id="sheetPanel" class="rowmenu" role="dialog" aria-label="Options"></div>
+    </div>
     <section id="installHelp" class="help" hidden aria-label="How to install">
       <div class="bar"><span>INSTALL APP</span><button type="button" id="closeInstall">CLOSE</button></div>
       <p class="lead">Right now this is running inside the browser. Installed, it gets its own icon, fills the screen and works without internet.</p>
+      <p id="inAppWarn" class="warn" hidden>This page is open inside another app right now, and from in here it cannot be installed. Tap <b>COPY LINK</b>, open <b>Safari</b>, tap the address bar, paste, and go.</p>
+      <button type="button" id="copyLink" class="btn">COPY LINK</button>
       <div id="helpPhone">
         <h2>ON IPHONE</h2>
         <ol>
-          <li>Open this page in <b>Safari</b> (not inside another app).</li>
-          <li>Tap the <b>Share</b> button: a square with an arrow pointing up. On newer iPhones it is behind the <b>···</b> button.</li>
-          <li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+          <li>Open this page in the <b>Safari</b> app itself (the blue compass icon), not inside another app.</li>
+          <li>Tap the <b>···</b> button at the bottom right of Safari, then <b>Share</b>. (On older iPhones the Share button is a square with an arrow pointing up, in the bottom bar.)</li>
+          <li>Scroll down in that list and tap <b>Add to Home Screen</b>. Leave <b>Open as Web App</b> switched on, then tap <b>Add</b>.</li>
           <li>Close Safari. Open <b>ASCII Player</b> from the home screen and add your songs there.</li>
         </ol>
-        <p class="note">Songs added here in the browser do not move over. Add them in the installed app.</p>
+        <p class="note">If "Add to Home Screen" is missing from the list, scroll to the end of it, tap <b>Edit Actions</b> and add it. Songs added here in the browser do not move over: add them in the installed app.</p>
       </div>
       <div id="helpPc">
         <h2>ON A COMPUTER</h2>
         <ol>
-          <li><b>Edge:</b> the <b>···</b> button at the top right, then <b>Apps</b>, then <b>Install this site as an app</b>.</li>
-          <li><b>Chrome:</b> the <b>⋮</b> button at the top right, then <b>Cast, save and share</b>, then <b>Install page as app</b>.</li>
-          <li>Or look for a small install symbol at the right end of the address bar.</li>
+          <li>Open this page in <b>Edge</b> or <b>Chrome</b>, in a normal window (not a private one).</li>
+          <li>Look at the right end of the address bar, where the page's address is written. There is a small symbol there: a screen with a down arrow, or three squares with a plus. Click it, then <b>Install</b>.</li>
+          <li>No symbol? <b>Edge:</b> click the <b>···</b> at the very top right of the window, then <b>Apps</b> (or <b>More tools</b> then <b>Apps</b>), then <b>Install this site as an app</b>. <b>Chrome:</b> the <b>⋮</b> at the top right, then <b>Cast, save and share</b>, then <b>Install page as app</b>.</li>
         </ol>
-        <p class="note">Firefox cannot install apps like this one.</p>
+        <p class="note">Firefox cannot install apps like this one. After installing, ASCII Player is in the Start menu like any other program.</p>
       </div>
     </section>
     <section id="spotifyHelp" class="help" hidden aria-label="How to connect Spotify">
@@ -126,7 +128,10 @@
     <div id="track" role="slider" aria-label="Position in song" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><div id="fill"></div></div>
     <div class="times"><span id="tPos">0:00</span><span id="tDur">0:00</span></div>
     <div class="np">
-      <div class="meta" id="npTitle"><b></b><span></span><a id="npLink" target="_blank" rel="noopener" hidden>ON SPOTIFY ↗</a></div>
+      <div class="who">
+        <img id="npCover" alt="" hidden>
+        <div class="meta" id="npTitle"><b></b><span></span><a id="npLink" target="_blank" rel="noopener" hidden>ON SPOTIFY ↗</a></div>
+      </div>
       <div class="ctl">
         <button type="button" id="openLyrics" aria-label="Lyrics" aria-pressed="false">LYRICS</button>
         <button type="button" id="prev" aria-label="Previous"></button>

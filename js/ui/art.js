@@ -10,13 +10,14 @@ export function createArtUi({ engine, player, onMode, onLike }) {
   $('prev').innerHTML = ICON.prev; $('next').innerHTML = ICON.next; play.innerHTML = ICON.play; like.innerHTML = ICON.heart;
   like.disabled = true;
   like.addEventListener('click', () => onLike());
+  play.addEventListener('click', () => { play.classList.remove('ping'); void play.offsetWidth; play.classList.add('ping'); try { navigator.vibrate && navigator.vibrate(8); } catch { /* no buzz here */ } });
 
-  menu.innerHTML = engine.modes().map(m => `<button type="button" role="menuitemradio" data-m="${m}">${m.toUpperCase()}</button>`).join('');
+  menu.innerHTML = engine.modes().map(m => `<button type="button" role="menuitemradio" data-m="${m}">${engine.label(m)}</button>`).join('');
   const openMenu = o => { menu.hidden = !o; modeBtn.setAttribute('aria-expanded', String(o)); };
   function setMode(m, save = true) {
     if (!engine.modes().includes(m)) m = engine.modes()[0];
     engine.setMode(m);
-    modeBtn.textContent = m.toUpperCase() + ' ▾';
+    modeBtn.textContent = engine.label(m) + ' ▾';
     menu.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.m === m)));
     openMenu(false);
     if (save) onMode(m);
@@ -26,8 +27,25 @@ export function createArtUi({ engine, player, onMode, onLike }) {
   document.addEventListener('click', e => { if (!menu.contains(e.target)) openMenu(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') openMenu(false); });
 
+  // A new title types itself in from scrambled characters.
+  const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let scrambleJob = 0;
+  function scramble(el, text) {
+    const my = ++scrambleJob, noise = '01<>/\\[]{}#*+=-', start = performance.now(), dur = Math.min(520, 180 + text.length * 14);
+    el.setAttribute('aria-label', text);
+    if (calm || el.textContent === text) { el.textContent = text; return; }
+    (function step() {
+      if (my !== scrambleJob) return;
+      const done = Math.floor(Math.min(1, (performance.now() - start) / dur) * text.length);
+      if (done >= text.length) { el.textContent = text; return; }
+      let out = text.slice(0, done);
+      for (let i = done; i < text.length; i++) out += text[i] === ' ' ? ' ' : noise[(Math.random() * noise.length) | 0];
+      el.textContent = out;
+      requestAnimationFrame(step);
+    })();
+  }
   function showSong(song) {
-    title.querySelector('b').textContent = song ? song.title : 'Nothing playing';
+    scramble(title.querySelector('b'), song ? song.title : 'Nothing playing');
     title.querySelector('span').textContent = song ? song.artist : '';
     document.title = song ? `${song.title} — ASCII Player` : 'ASCII Player';
     like.disabled = !song || !!song.spotify;
@@ -43,6 +61,7 @@ export function createArtUi({ engine, player, onMode, onLike }) {
   });
   player.on('playing', on => {
     play.innerHTML = on ? ICON.pause : ICON.play;
+    document.body.classList.toggle('playing', !!on);
     play.setAttribute('aria-label', on ? 'Pause' : 'Play');
     engine.setEnergy(on ? 1 : 0.1);
   });
@@ -59,6 +78,9 @@ export function createArtUi({ engine, player, onMode, onLike }) {
   });
   return {
     setMode,
-    setLiked(on) { like.innerHTML = on ? ICON.heartOn : ICON.heart; like.setAttribute('aria-pressed', String(!!on)); },
+    setLiked(on, pop = false) {
+      like.innerHTML = on ? ICON.heartOn : ICON.heart; like.setAttribute('aria-pressed', String(!!on));
+      like.classList.remove('pop'); if (on && pop) { void like.offsetWidth; like.classList.add('pop'); }
+    },
   };
 }

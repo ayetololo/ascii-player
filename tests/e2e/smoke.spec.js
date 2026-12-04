@@ -76,12 +76,12 @@ const sections = {
     await page.click('#play');
     await page.waitForFunction(() => window.__app.player.state().playing && window.__app.player.state().pos > 0.2);
     assert.equal((await pstate(page)).title, 'a');
-    assert.match(await page.textContent('#npTitle'), /a/);
+    await page.waitForFunction(() => document.querySelector('#npTitle b').textContent === 'a');
     await page.click('#next');
     await page.waitForFunction(() => window.__app.player.state().song.title === 'c');
     await page.waitForFunction(() => !window.__app.player.state().playing, null, { timeout: 8000 });
     // every mode draws something, and the choice survives a reload
-    for (const m of ['rose', 'signal', 'horizon', 'rain', 'void', 'cover']) {
+    for (const m of ['rose', 'signal', 'signal2', 'horizon', 'pulsar', 'flame', 'heart', 'rain', 'void', 'cover']) {
       await page.click('#modeBtn'); await page.click(`#menu button[data-m=${m}]`);
       await page.waitForTimeout(700);
       const lit = await page.evaluate(() => {
@@ -109,19 +109,42 @@ const sections = {
     await page.fill('#search', '');
     const ids = Object.fromEntries((await songs(page)).map(s => [s.title, s.id]));
     // playlist
-    await page.click('[data-tab=playlists]');
+    await page.click('#newPl');
     await page.fill('#newPlaylist', 'Mix'); await page.press('#newPlaylist', 'Enter');
+    await page.waitForSelector('#tabs [data-tab^="pl:"][aria-current=true]');     // the new playlist gets its own chip and opens
+    await page.waitForSelector('#sheet', { state: 'hidden' });
+    assert.match(await page.textContent('#list .hint'), /Empty/);
     await page.click('[data-tab=songs]');
     await page.click(`.row[data-id="${ids.a}"] [data-act=more]`);
+    assert.ok(await page.locator('#sheet').isVisible(), 'a song\'s options slide up as a sheet');
+    assert.match(await page.textContent('#sheet .sheethead'), /^a/);
     await page.click('.rowmenu [data-act=addto]');
+    await page.waitForSelector('#sheet', { state: 'hidden' });
     await page.click(`.row[data-id="${ids.a}"] [data-act=like]`);
     let pls = await page.evaluate(() => window.__app.db.playlists());
     assert.deepEqual(pls[0].songIds, [ids.a]);
-    await page.click('[data-tab=playlists]');
-    await page.click('[data-group=__liked]');
+    await page.click('[data-tab=liked]');
     assert.equal(await page.locator('.row[data-id]').count(), 1);
-    await page.click('[data-back]');
-    assert.equal(await page.locator('.group').count(), 2, 'liked songs and the one playlist');
+    await page.click('#tabs [data-tab^="pl:"]');
+    assert.equal(await page.locator('.row[data-id]').count(), 1);
+    // a second playlist made straight from a song's options already holds that song
+    await page.click(`.row[data-id="${ids.a}"] [data-act=more]`);
+    await page.click('.rowmenu [data-act=newpl]');
+    await page.fill('#newPlaylist', 'Second'); await page.click('.rowmenu [data-act=newpl-save]');
+    await page.waitForFunction(() => window.__app.db.playlists().then(l => l.length === 2));
+    assert.deepEqual((await page.evaluate(() => window.__app.db.playlists())).find(x => x.name === 'Second').songIds, [ids.a]);
+    assert.equal(await page.locator('#tabs [data-tab^="pl:"]').count(), 2);
+    // deleting a playlist asks twice
+    await page.click('#tabs [data-tab^="pl:"] >> nth=1');
+    await page.click('[data-delpl]');
+    assert.equal(await page.evaluate(() => window.__app.db.playlists().then(l => l.length)), 2);
+    await page.click('[data-delpl]');
+    await page.waitForFunction(() => window.__app.db.playlists().then(l => l.length === 1));
+    // the sheet closes when tapping outside it
+    await page.click('[data-tab=songs]');
+    await page.click(`.row[data-id="${ids.a}"] [data-act=more]`);
+    await page.click('#sheet .scrim', { position: { x: 10, y: 10 } });
+    await page.waitForSelector('#sheet', { state: 'hidden' });
     // edit
     await page.click('[data-tab=songs]');
     await page.click(`.row[data-id="${ids.c}"] [data-act=more]`);
@@ -164,8 +187,7 @@ const sections = {
     assert.equal(calls.length, 0, 'file lyrics need no lookup');
     // lookup fails -> "No lyrics found", playback goes on
     await page.evaluate(id => window.__app.playSongs([id], 0), ids.c);
-    await page.waitForSelector('#lyrics .none');
-    assert.match(await page.textContent('#lyrics .none'), /No lyrics found/);
+    await page.waitForFunction(() => /No lyrics found/.test((document.querySelector('#lyrics .none') || {}).textContent || ''));
     assert.ok((await pstate(page)).playing || (await pstate(page)).pos > 0);
     assert.ok(calls.length >= 1);
     await context.close();
@@ -198,7 +220,7 @@ const sections = {
     await importFiles(a.page, ['a.wav', 'c.wav']);
     await openLib(a.page);
     const ids = Object.fromEntries((await songs(a.page)).map(s => [s.title, s.id]));
-    await a.page.click('[data-tab=playlists]');
+    await a.page.click('#newPl');
     await a.page.fill('#newPlaylist', 'Mix'); await a.page.press('#newPlaylist', 'Enter');
     await a.page.click('[data-tab=songs]');
     await a.page.click(`.row[data-id="${ids.c}"] [data-act=more]`);
@@ -280,7 +302,7 @@ const sections = {
     // a half-typed playlist name survives a track change
     ({ page, context } = await fresh());
     await importFiles(page, ['a.wav', 'c.wav']);
-    await page.click('[data-tab=playlists]');
+    await page.click('#newPl');
     await page.fill('#newPlaylist', 'half typed');
     await page.evaluate(async () => { const all = await window.__app.db.allSongs(); await window.__app.playSongs(all.map(s => s.id), 0); await window.__app.player.next(); });
     await page.waitForTimeout(300);
@@ -335,7 +357,7 @@ const sections = {
     await page.click('#npLike');
     await page.waitForFunction(id => window.__app.db.kvGet('liked', []).then(l => l.includes(id)), fox.id);
     await page.waitForFunction(() => document.getElementById('npLike').getAttribute('aria-pressed') === 'true');
-    await page.click('[data-tab=playlists]'); await page.click('[data-group=__liked]');
+    await page.click('[data-tab=liked]');
     assert.equal(await page.locator('.row[data-id]').count(), 1);
     // lyrics were fetched without opening the panel, and the song's sound was measured and stored
     await page.waitForFunction(id => window.__app.db.getLyrics(id).then(l => l && /fetched quietly/.test(l.text)), fox.id);
@@ -355,10 +377,11 @@ const sections = {
   },
   async spotify() {
     // Spotify itself is simulated here: its login page, its API and its in-browser player.
+    const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
     const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
     const TRACKS = [
-      { id: 't1', uri: 'spotify:track:t1', name: 'Paper Lanterns', duration_ms: 201500, artists: [{ name: 'Neon Fox' }], album: { name: 'Harbor' }, external_urls: { spotify: 'https://open.spotify.com/track/t1' } },
-      { id: 't2', uri: 'spotify:track:t2', name: 'Glass Harbor', duration_ms: 180000, artists: [{ name: 'Neon Fox' }], album: { name: 'Harbor' }, external_urls: { spotify: 'https://open.spotify.com/track/t2' } },
+      { id: 't1', uri: 'spotify:track:t1', name: 'Paper Lanterns', duration_ms: 201500, artists: [{ name: 'Neon Fox' }], album: { name: 'Harbor', images: [{ url: 'https://i.scdn.co/image/big-t1', height: 640 }, { url: 'https://i.scdn.co/image/small-t1', height: 64 }] }, external_urls: { spotify: 'https://open.spotify.com/track/t1' } },
+      { id: 't2', uri: 'spotify:track:t2', name: 'Glass Harbor', duration_ms: 180000, artists: [{ name: 'Neon Fox' }], album: { name: 'Harbor', images: [{ url: 'https://i.scdn.co/image/big-t2', height: 640 }, { url: 'https://i.scdn.co/image/small-t2', height: 64 }] }, external_urls: { spotify: 'https://open.spotify.com/track/t2' } },
     ];
     const FAKE_SDK = `window.Spotify = { Player: class {
       constructor(o) { this.o = o; this.l = {}; this.paused = true; window.__sdk = this; }
@@ -379,6 +402,7 @@ const sections = {
         return route.fulfill({ status: 302, headers: { location: `${server.url}?code=THECODE&state=${encodeURIComponent(u.searchParams.get('state'))}` } });
       });
       await f.context.route('https://accounts.spotify.com/api/token', route => { seen.token.push(route.request().postData()); return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ access_token: 'A1', refresh_token: 'R1', expires_in: 3600 }) }); });
+      await f.context.route('https://i.scdn.co/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL }));
       await f.context.route('https://sdk.scdn.co/**', route => (sdk ? route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_SDK }) : route.abort()));
       await f.context.route('https://api.spotify.com/**', route => {
         const req = route.request(), u = new URL(req.url()), json = (body, status = 200) => route.fulfill({ status, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
@@ -428,6 +452,24 @@ const sections = {
     await w.page.evaluate(() => { const p = window.__sdk; p.cur = { id: 't1', uri: 'spotify:track:t1', name: 'Paper Lanterns', artists: [{ name: 'Neon Fox' }] }; p.paused = false; p.push(); });
     await w.page.waitForFunction(() => window.__app.deck.state().playing && document.getElementById('play').getAttribute('aria-label') === 'Pause');
     assert.equal(await w.page.getAttribute('#npLink', 'href'), 'https://open.spotify.com/track/t1');
+    // the cover: small next to the title, in the search results, and the real picture in COVER mode with the art around it
+    assert.equal(await w.page.getAttribute('#npCover', 'src'), 'https://i.scdn.co/image/small-t1');
+    assert.equal(await w.page.getAttribute('#spList [data-play="0"] img', 'src'), 'https://i.scdn.co/image/small-t1');
+    assert.ok(await w.page.locator('#bigCover').isHidden(), 'only in COVER mode');
+    await w.page.click('#closeLibrary');
+    await w.page.click('#modeBtn'); await w.page.click('#menu button[data-m=cover]');
+    assert.ok(await w.page.locator('#bigCover').isVisible());
+    assert.equal(await w.page.getAttribute('#bigCover img', 'src'), 'https://i.scdn.co/image/big-t1');
+    assert.equal(await w.page.getAttribute('#bigCover', 'href'), 'https://open.spotify.com/track/t1');
+    // Spotify songs move the art too: there is a music-like pattern while one plays
+    const moving = await w.page.evaluate(async () => {
+      const a = Array.from(window.__app.visualLevels() || []); await new Promise(r => setTimeout(r, 180)); const b = Array.from(window.__app.visualLevels() || []);
+      return a.length === 24 && a.some(v => v > 0.05) && a.some((v, i) => Math.abs(v - b[i]) > 0.01);
+    });
+    assert.ok(moving, 'the visuals get levels for a Spotify song');
+    await w.page.click('#modeBtn'); await w.page.click('#menu button[data-m=signal]');
+    assert.ok(await w.page.locator('#bigCover').isHidden());
+    await w.page.click('#openLibrary');
     assert.ok(await w.page.locator('#npLike').isDisabled(), 'Spotify tracks are not in the device library');
     await w.page.click('#play');
     await w.page.waitForFunction(() => !window.__app.deck.state().playing);
@@ -438,11 +480,19 @@ const sections = {
     await w.page.waitForSelector('#spList .crumb');
     assert.equal(await w.page.locator('#spList [data-play]').count(), 2);
     await w.page.click('#spList [data-back]');
+    // searching your own songs offers the same search on Spotify
+    await w.page.click('[data-tab=songs]');
+    await w.page.fill('#search', 'paper');
+    await w.page.click('#toSpotify');
+    await w.page.waitForSelector('#spTab[aria-current=true]');
+    assert.equal(await w.page.inputValue('#search'), 'paper');
+    await w.page.waitForSelector('#spList [data-play]');
     // a stored song takes over from Spotify
     await w.page.click('[data-tab=songs]');
     await w.page.click('.row[data-id] .rowmain');
     await w.page.waitForFunction(() => window.__app.deck.source() === 'device' && window.__app.deck.state().song?.title === 'a');
-    assert.match(await w.page.textContent('#npTitle'), /^a/);
+    await w.page.waitForFunction(() => document.querySelector('#npTitle b').textContent === 'a');
+    assert.ok(await w.page.locator('#bigCover').isHidden(), 'the Spotify picture leaves with the Spotify song');
     assert.ok(await w.page.locator('#npLink').isHidden());
     // still connected after a restart; disconnect hides the section again
     await w.page.reload();
@@ -450,7 +500,7 @@ const sections = {
     await openLib(w.page);
     assert.ok(await w.page.locator('#spTab').isVisible());
     await w.page.click('#openSettings'); await w.page.click('#spConnect');
-    await w.page.waitForFunction(() => document.getElementById('spTab').hidden);
+    await w.page.waitForFunction(() => !document.getElementById('spTab'));
     await w.context.close();
 
     // 2. the browser cannot play Spotify itself: it drives the open Spotify app instead

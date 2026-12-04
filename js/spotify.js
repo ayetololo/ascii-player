@@ -7,11 +7,16 @@ const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).repl
 const random = n => b64url(crypto.getRandomValues(new Uint8Array(n)));
 const names = list => (list || []).map(a => a && a.name).filter(Boolean).join(', ');
 
+// Cover pictures come in a few sizes, largest first: one for the big view, one small for lists.
+export const covers = images => {
+  const list = (images || []).filter(i => i && i.url);
+  return list.length ? { cover: list[0].url, thumb: list[list.length - 1].url } : {};
+};
 // A Spotify track in the same shape the rest of the app uses for songs.
-export const toTrack = (t, album) => t && t.uri ? {
+export const toTrack = (t, album, images) => t && t.uri ? {
   id: 'sp:' + (t.id || t.uri), uri: t.uri, title: t.name || 'Untitled', artist: names(t.artists) || 'Unknown artist',
   album: (t.album && t.album.name) || album || '', duration: (t.duration_ms || 0) / 1000,
-  url: (t.external_urls && t.external_urls.spotify) || '', spotify: true,
+  url: (t.external_urls && t.external_urls.spotify) || '', spotify: true, ...covers((t.album && t.album.images) || images),
 } : null;
 
 export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a), now = () => Date.now() }) {
@@ -84,11 +89,11 @@ export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a)
       return {
         tracks: items(r && r.tracks).map(t => toTrack(t)).filter(Boolean),
         artists: items(r && r.artists).map(a => ({ id: a.id, name: a.name })),
-        albums: items(r && r.albums).map(a => ({ id: a.id, name: a.name, artist: names(a.artists) })),
+        albums: items(r && r.albums).map(a => ({ id: a.id, name: a.name, artist: names(a.artists), ...covers(a.images) })),
       };
     },
-    async albumTracks(id) { const a = await api('GET', '/albums/' + encodeURIComponent(id)); return items(a && a.tracks).map(t => toTrack(t, a.name)).filter(Boolean); },
-    async artistAlbums(id) { const r = await api('GET', `/artists/${encodeURIComponent(id)}/albums?` + new URLSearchParams({ include_groups: 'album,single', limit: '10' })); return items(r).map(a => ({ id: a.id, name: a.name, artist: names(a.artists) })); },
+    async albumTracks(id) { const a = await api('GET', '/albums/' + encodeURIComponent(id)); return items(a && a.tracks).map(t => toTrack(t, a.name, a.images)).filter(Boolean); },
+    async artistAlbums(id) { const r = await api('GET', `/artists/${encodeURIComponent(id)}/albums?` + new URLSearchParams({ include_groups: 'album,single', limit: '10' })); return items(r).map(a => ({ id: a.id, name: a.name, artist: names(a.artists), ...covers(a.images) })); },
 
     async devices() { const r = await api('GET', '/me/player/devices'); return (r && r.devices) || []; },
     play: (deviceId, uris, position = 0) => api('PUT', '/me/player/play?device_id=' + encodeURIComponent(deviceId), uris ? { uris, offset: { position } } : undefined),

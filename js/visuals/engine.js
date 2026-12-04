@@ -29,7 +29,17 @@ export function createEngine(canvas, modeList) {
   const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const g = { cols: 0, rows: 0, cw: 5, ch: 9, W: 0, H: 0, bright: new Float32Array(0), zbuf: new Float32Array(0), glyph: new Uint8Array(0), tint: new Uint8Array(0), put: null };
   g.put = (i, b, gl, t) => { g.bright[i] = b; g.glyph[i] = gl; g.tint[i] = t; };
-  const ctx = { energy: 1, lv: null, bass: 0, cover: null };
+  // What modes can read each frame: lv = loudness per pitch range (null when silent), bass = smoothed low end,
+  // kick = 1 on a hard low hit then fading, loud = slow overall loudness, level(p) = loudness at p (0 low .. 1 high).
+  const ctx = { energy: 1, lv: null, bass: 0, kick: 0, loud: 0, t: 0, cover: null, frame: 0, level: null };
+  let bassWas = 0, bassAvg = 0;
+  ctx.level = p => {
+    const lv = ctx.lv;
+    if (lv && lv.length) { const q = Math.max(0, Math.min(1, p)) * (lv.length - 1), i = Math.floor(q), j = Math.min(lv.length - 1, i + 1), w = q - i; return lv[i] * (1 - w) + lv[j] * w; }
+    const x = p * 24, tt = ctx.t, beat = Math.pow(Math.max(0, Math.sin(tt * 6.2)), 6);       // nothing playing: a calm idle pattern
+    const w = Math.abs(Math.sin(x * 0.61 + tt * 2.1) * Math.sin(x * 0.23 - tt * 1.3)) * 0.7 + Math.abs(Math.cos(x * 0.11 + tt * 0.7)) * 0.3;
+    return Math.exp(-p * 1.6) * ctx.energy * (0.15 + 0.6 * w + 0.25 * beat);
+  };
   let levels = null, mode = modes.keys().next().value, t = reduced ? 9 : 0, target = 1, last = 0, running = false, raf = 0;
   let atlas = null, cwp = 0, chp = 0, ox = 0, cost = 0, skip = false;
 
@@ -65,9 +75,21 @@ export function createEngine(canvas, modeList) {
     if (!g.cols) return;
     g.bright.fill(0);
     ctx.lv = levels ? levels() : null;
-    let bass = 0;
-    if (ctx.lv && ctx.lv.length) { const k = Math.max(1, Math.floor(ctx.lv.length * 0.15)); for (let i = 0; i < k; i++) bass += ctx.lv[i]; bass /= k; }
+    let bass = 0, loud = 0;
+    if (ctx.lv && ctx.lv.length) {
+      const k = Math.max(1, Math.floor(ctx.lv.length * 0.15));
+      for (let i = 0; i < k; i++) bass += ctx.lv[i];
+      bass /= k;
+      for (let i = 0; i < ctx.lv.length; i++) loud += ctx.lv[i];
+      loud /= ctx.lv.length;
+    }
     ctx.bass += (bass - ctx.bass) * 0.35;
+    ctx.loud += (loud - ctx.loud) * 0.03;
+    bassAvg += (bass - bassAvg) * 0.04;
+    ctx.kick *= 0.86;
+    if (bass - bassWas > 0.08 && bass > bassAvg + 0.12) ctx.kick = Math.max(ctx.kick, Math.min(1, 0.3 + (bass - bassAvg) * 1.7));
+    bassWas = bass;
+    ctx.t = t;
     try { modes.get(mode).render(g, t, ctx); } catch (e) { console.error(e); }
     c2d.setTransform(1, 0, 0, 1, 0, 0);
     c2d.clearRect(0, 0, canvas.width, canvas.height);
@@ -95,10 +117,13 @@ export function createEngine(canvas, modeList) {
 
   return {
     modes: () => [...modes.keys()],
+    label: name => ((modes.get(name) || {}).label || name).toUpperCase(),
     mode: () => mode,
     setMode(name) { if (modes.has(name)) { mode = name; if (!reduced) t = 0; if (reduced && running) draw(); } },
     setEnergy(v) { target = v; },
     setLevels(fn) { levels = fn; },
+    // A real picture is shown in the middle (its side as a share of the smaller screen side): modes draw around it.
+    setFrame(share) { ctx.frame = share || 0; },
     async setCover(blob) {
       ctx.cover = null;
       if (!blob) return;

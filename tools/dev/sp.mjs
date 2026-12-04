@@ -5,11 +5,13 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const s=await serve(root); const b=await chromium.launch();
 const ctx=await b.newContext({viewport:{width:390,height:780},deviceScaleFactor:2});
 const CORS={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*'};
-const T=(i,n,a)=>({id:'t'+i,uri:'spotify:track:t'+i,name:n,duration_ms:200000,artists:[{name:a}],album:{name:'Harbor'},external_urls:{spotify:'https://open.spotify.com/track/t'+i}});
+const T=(i,n,a)=>({id:'t'+i,uri:'spotify:track:t'+i,name:n,duration_ms:200000,artists:[{name:a}],album:{name:'Harbor',images:[{url:'https://i.scdn.co/image/c'+i,height:640},{url:'https://i.scdn.co/image/c'+i,height:64}]},external_urls:{spotify:'https://open.spotify.com/track/t'+i}});
 const TR=[T(1,'Paper Lanterns','Neon Fox'),T(2,'Glass Harbor','Neon Fox'),T(3,'Paper Planes','Mira Vale'),T(4,'Paper Moon','Kito')];
 await ctx.route('https://accounts.spotify.com/authorize**',r=>{const u=new URL(r.request().url());return r.fulfill({status:302,headers:{location:`${s.url}?code=X&state=${encodeURIComponent(u.searchParams.get('state'))}`}})});
 await ctx.route('https://accounts.spotify.com/api/token',r=>r.fulfill({status:200,headers:CORS,contentType:'application/json',body:JSON.stringify({access_token:'A',refresh_token:'R',expires_in:3600})}));
-await ctx.route('https://sdk.scdn.co/**',r=>r.abort()); await ctx.route('https://lrclib.net/**',r=>r.abort());
+await ctx.route('https://sdk.scdn.co/**',r=>r.abort());
+// stand-in cover pictures: a simple coloured square per album
+await ctx.route('https://i.scdn.co/**',r=>{const n=Number(r.request().url().slice(-1)),c=['#b3122a','#1d3557','#e9c46a','#2a9d8f'][n%4];return r.fulfill({status:200,contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${c}"/><circle cx="32" cy="32" r="18" fill="#fff" opacity=".85"/><circle cx="32" cy="32" r="6" fill="${c}"/></svg>`})}); await ctx.route('https://lrclib.net/**',r=>r.abort());
 await ctx.route('https://api.spotify.com/**',r=>{const q=r.request(),u=new URL(q.url()),j=b=>r.fulfill({status:200,headers:CORS,contentType:'application/json',body:JSON.stringify(b)});
  if(q.method()==='OPTIONS')return r.fulfill({status:204,headers:CORS});
  if(u.pathname==='/v1/me')return j({display_name:'you',product:'premium'});
@@ -25,4 +27,6 @@ await p.fill('#spClientId','0123456789abcdef0123456789abcdef'); await p.click('#
 await p.waitForFunction(()=>window.__app?.ready&&window.__app.spotify.connected()); await p.waitForTimeout(300); await p.screenshot({path:D+'/s-back.png'});
 await p.click('#openLibrary'); await p.click('#spTab'); await p.fill('#search','paper'); await p.waitForSelector('#spList [data-play]');
 await p.click('#spList [data-play="0"]'); await p.waitForTimeout(3200); await p.screenshot({path:D+'/s-list.png'});
+await p.click('#closeLibrary'); await p.click('#modeBtn'); await p.screenshot({path:D+'/s-menu.png'}); await p.click('#menu button[data-m=cover]'); await p.waitForTimeout(2500); await p.screenshot({path:D+'/s-cover.png'});
+await p.click('#modeBtn'); await p.click('#menu button[data-m=signal]'); await p.waitForTimeout(2500); await p.screenshot({path:D+'/s-signal.png'});
 await b.close(); s.close();

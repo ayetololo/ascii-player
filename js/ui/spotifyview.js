@@ -6,9 +6,12 @@ export function createSpotifyView({ spotify, box, currentId, onPlay }) {
 
   const hint = t => `<p class="hint">${esc(t)}</p>`;
   const head = t => `<h3 class="sec">${t}</h3>`;
-  const row = (t, i) => `<div class="row${currentId() === t.id ? ' current' : ''}"><button type="button" class="rowmain" data-play="${i}"><span class="t">${esc(t.title)}</span><span class="s">${esc(t.artist)}</span></button></div>`;
-  const group = (attr, id, name, sub) => `<button type="button" class="group" data-${attr}="${esc(id)}" data-name="${esc(name)}"><span>${esc(name)}</span><span class="n">${esc(sub)}</span></button>`;
-  const albums = list => list.map(a => group('album', a.id, a.name, a.artist)).join('');
+  // Covers are shown exactly as Spotify sends them.
+  const pic = url => (url ? `<img class="th" src="${esc(url)}" alt="" loading="lazy">` : '');
+  const time = s => (s ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '');
+  const row = (t, i) => `<div class="row${currentId() === t.id ? ' current' : ''}" style="--i:${Math.min(i, 14)}"><button type="button" class="rowmain" data-play="${i}">${pic(t.thumb)}<span class="tx"><span class="t">${esc(t.title)}</span><span class="s">${esc(t.artist)}</span></span><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="d">${time(t.duration)}</span></button></div>`;
+  const group = (attr, id, name, sub, thumb) => `<button type="button" class="group" data-${attr}="${esc(id)}" data-name="${esc(name)}"><span class="rowmain">${pic(thumb)}<span class="tx"><span class="t">${esc(name)}</span></span></span><span class="n">${esc(sub)}</span></button>`;
+  const albums = list => list.map(a => group('album', a.id, a.name, a.artist, a.thumb)).join('');
 
   function render() {
     let html;

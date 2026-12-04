@@ -6,13 +6,18 @@ import { createPlayer } from './player.js';
 import { createLevels, isIOS } from './levels.js';
 import { analyzeBlob, MAX_ANALYZE_SECONDS } from './analyze.js';
 import { levelsAt } from './spectrum.js';
+import { synthLevels } from './synth.js';
 import { lyricsFor } from './lyrics.js';
 import { exportBackup, importBackup } from './backup.js';
 import { sortSongs, splitArtistTitleText } from './meta.js';
 import { createEngine } from './visuals/engine.js';
 import rose from './visuals/rose.js';
 import signal from './visuals/signal.js';
+import signal2 from './visuals/signal2.js';
 import horizon from './visuals/horizon.js';
+import pulsar from './visuals/pulsar.js';
+import flame from './visuals/flame.js';
+import heart from './visuals/heart.js';
 import rain from './visuals/rain.js';
 import voidMode from './visuals/void.js';
 import cover from './visuals/cover.js';
@@ -29,7 +34,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const audio = $('audio');
 const queue = createQueue();
 const player = createPlayer({ db, queue, audio });
-const engine = createEngine($('cv'), [rose, signal, horizon, rain, voidMode, cover]);
+const engine = createEngine($('cv'), [rose, signal, signal2, horizon, pulsar, flame, heart, rain, voidMode, cover]);
 const levels = createLevels(audio);
 
 const spotify = createSpotify({ kv: { get: db.kvGet, set: db.kvSet }, redirectUri: new URL('./', location.href).href.split(/[?#]/)[0] });
@@ -70,15 +75,15 @@ $('note').onclick = () => { $('note').hidden = true; };
 spotifyPlay.on('note', note);
 
 // ----- likes -----
-async function paintLike() { const s = deck.state().song; art.setLiked(!!s && (await db.kvGet('liked', [])).includes(s.id)); }
+async function paintLike(pop = false) { const s = deck.state().song; art.setLiked(!!s && (await db.kvGet('liked', [])).includes(s.id), pop); }
 async function toggleLike() {
   const s = deck.state().song; if (!s || s.spotify) return;
   const liked = await db.kvGet('liked', []);
   await db.kvSet('liked', liked.includes(s.id) ? liked.filter(x => x !== s.id) : [...liked, s.id]);
-  await paintLike();
+  await paintLike(true);
   if (!lib.hidden) await library.reload();
 }
-const art = createArtUi({ engine, player: deck, onMode: m => db.kvSet('mode', m), onLike: toggleLike });
+const art = createArtUi({ engine, player: deck, onMode: m => { db.kvSet('mode', m); paintCover(); }, onLike: toggleLike });
 
 // ----- lyrics: looked up once per song, also quietly when a song starts, then kept for offline -----
 const lyricJobs = new Map();
@@ -97,14 +102,14 @@ const lyricsView = createLyricsView({ player: deck, load: loadLyrics });
 function playSongs(ids, index = 0) { levels?.ensure(); player.prime(); return player.playIds(ids, index); }
 app.playSongs = playSongs;
 const library = createLibraryUi({
-  db, queue, player,
+  db, queue, player, spotifyOn: () => spotify.connected(),
   actions: {
     play: playSongs,
     playList(ids, shuffle) {
       queue.setShuffle(shuffle); db.kvSet('shuffle', shuffle);
       return playSongs(ids, shuffle ? Math.floor(Math.random() * ids.length) : 0);
     },
-    likesChanged: paintLike,
+    likesChanged: () => paintLike(),
     spotifyQuery: text => spotifyView.query(text),
     async deleteSong(id) { await db.deleteSong(id); await player.removeSong(id); await refreshEmpty(); },
     // Lyrics that were looked up online belonged to the old title/artist.
@@ -121,7 +126,7 @@ const library = createLibraryUi({
 const lib = $('library'), settings = $('settings');
 async function showLibrary(on) {
   lib.hidden = !on; settings.hidden = true;
-  if (on) { lyricsView.close(); engine.stop(); await library.reload(); } else engine.start();
+  if (on) { lyricsView.close(); engine.stop(); await library.reload(); } else { library.closeSheet(); engine.start(); }
 }
 $('openSettings').onclick = () => { settings.hidden = false; };
 $('closeSettings').onclick = () => { settings.hidden = true; };
@@ -134,7 +139,7 @@ $('openLyrics').onclick = async () => {
 };
 $('closeLyrics').onclick = () => lyricsView.close();
 
-async function refreshEmpty() { $('empty').hidden = (await db.allSongs()).length > 0; }
+async function refreshEmpty() { $('empty').hidden = !!deck.state().song || (await db.allSongs()).length > 0; }
 
 // ----- install as an app (Chrome and Edge on a computer say when that is possible) -----
 // Shown only while running in a browser tab. If the browser offers to install, the button does it;
@@ -154,6 +159,15 @@ $('installApp').onclick = async () => {
 };
 $('installApp2').onclick = () => $('installApp').onclick();
 $('closeInstall').onclick = () => { $('installHelp').hidden = true; };
+// Pages opened inside another app (a chat or social app) cannot be installed from there: say so and offer the link.
+const ua = navigator.userAgent;
+$('inAppWarn').hidden = !(isIOS() && (!/Safari\//.test(ua) || /(FBAN|FBAV|Instagram|Line\/|TikTok|musical_ly|Snapchat|GSA\/)/.test(ua)));
+$('copyLink').onclick = async () => {
+  const link = location.href.split(/[?#]/)[0];
+  try { await navigator.clipboard.writeText(link); $('copyLink').textContent = 'COPIED'; }
+  catch { $('copyLink').textContent = link; }
+  setTimeout(() => { $('copyLink').textContent = 'COPY LINK'; }, 4000);
+};
 
 // ----- spotify -----
 const spotifyView = createSpotifyView({
@@ -168,13 +182,13 @@ const spotifyView = createSpotifyView({
 deck.on('track', () => { if (!lib.hidden && !$('spList').hidden) spotifyView.render(); });
 function paintSpotify() {
   const on = spotify.connected(), st = $('spStatus');
-  $('spTab').hidden = !on;
   $('spConnect').textContent = on ? 'DISCONNECT' : 'CONNECT';
   $('spClientId').hidden = on;
   if (!on) $('spClientId').value = spotify.clientId();
   st.textContent = on ? 'Connected' + (spotify.userName() ? ' as ' + spotify.userName() : '') + '. Search under LIBRARY → SPOTIFY.' : 'Not connected. Online only, needs Premium.';
   st.classList.toggle('ok', on);
-  if (on) spotifyPlay.warm(); else library.leaveTab('spotify');
+  if (on) spotifyPlay.warm();
+  library.render();
 }
 $('spRedirect').textContent = new URL('./', location.href).href.split(/[?#]/)[0];
 $('spHow').onclick = () => { $('spotifyHelp').hidden = false; };
@@ -214,24 +228,53 @@ document.addEventListener('keydown', e => {
 });
 let shownId = null;
 deck.on('track', async song => {
-  paintLike();
+  paintLike(); refreshEmpty();
   const id = song ? song.id : null;
   if (id === shownId) return;                                   // the same song, only renamed
   shownId = id;
   prepareEnvelope(song && !song.spotify ? song : null);
   if (song) loadLyrics(song).catch(() => {});
-  engine.setCover(song && song.hasCover ? await db.getCover(song.id) : null);
+  paintCover();
+  const blob = song && song.hasCover ? await db.getCover(song.id) : null;
+  if (id !== shownId) return;
+  engine.setCover(blob);
+  // the small picture next to the title
+  const thumb = $('npCover');
+  if (thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; }
+  const src = song && song.spotify ? (song.thumb || song.cover || '') : blob ? (thumbUrl = URL.createObjectURL(blob)) : '';
+  thumb.hidden = !src;
+  if (src) thumb.src = src; else thumb.removeAttribute('src');
 });
+// Spotify covers are shown as the real picture, untouched (Spotify's rules), and lead to the song on Spotify.
+// In COVER mode the picture sits in the middle and the characters glow around it.
+let thumbUrl = null;
+const COVER_SHARE = 0.6, bigCover = $('bigCover');
+function paintCover() {
+  const s = deck.state().song, on = !!(s && s.spotify && s.cover) && engine.mode() === 'cover';
+  bigCover.hidden = !on;
+  engine.setFrame(on ? COVER_SHARE : 0);
+  if (!on) return;
+  const img = bigCover.firstElementChild, r = $('stage').getBoundingClientRect();
+  bigCover.style.width = bigCover.style.height = Math.round(Math.min(r.width, r.height) * COVER_SHARE) + 'px';
+  if (s.url) bigCover.href = s.url; else bigCover.removeAttribute('href');
+  if (img.getAttribute('src') !== s.cover) img.src = s.cover;
+}
+bigCover.firstElementChild.onerror = () => { bigCover.hidden = true; engine.setFrame(0); };
+$('npCover').onerror = () => { $('npCover').hidden = true; };
+window.addEventListener('resize', paintCover);
 
 // ----- the visuals follow the real music -----
 // Each song is measured once (a table of loudness per pitch range over time) and the table is kept.
 let env = null, envJob = 0, measure = true;
 const lvOut = new Float32Array(24);
-engine.setLevels(() => {
-  const st = player.state();
-  if (!st.playing) return null;
+// Spotify gives no access to its sound, so those songs get a music-like pattern instead (same for a song
+// of your own until it has been measured).
+engine.setLevels(app.visualLevels = () => {
+  const st = deck.state();
+  if (!st.playing || !st.song) return null;
+  if (deck.source() === 'spotify') return synthLevels(st.song.id, st.pos, lvOut);
   if (env) return levelsAt(env, st.pos, lvOut);
-  return levels ? levels.get() : null;
+  return (levels && levels.get()) || synthLevels(st.song.id, st.pos, lvOut);
 });
 async function prepareEnvelope(song) {
   const my = ++envJob;
@@ -266,13 +309,17 @@ $('lyricsOnline').onchange = e => db.kvSet('lyricsOnline', e.target.checked);
 
 // ----- adding songs -----
 const report = $('importReport');
-let importing = false;
+let importing = false, reportTimer = 0;
 async function runImport(files) {
   if (!files.length) return;
   importing = true;
   await showLibrary(true);
+  clearTimeout(reportTimer);
   report.hidden = false; report.textContent = 'Reading files…';
-  const r = await importFiles(files, (i, n, name) => { report.innerHTML = n ? `Adding ${Math.min(i + 1, n)} of ${n}… <b>${esc(name)}</b>` : ''; });
+  const r = await importFiles(files, (i, n, name) => {
+    const done = Math.min(i + 1, n), cells = 20, full = n ? Math.round(done / n * cells) : 0;
+    report.innerHTML = n ? `<span class="meter">[${'#'.repeat(full)}${'.'.repeat(cells - full)}]</span> ${done} of ${n}<br><b>${esc(name)}</b>` : '';
+  });
   const parts = [`<b>${r.added.length} added</b>`];
   if (r.duplicates.length) parts.push(`${r.duplicates.length} already in library`);
   if (r.lyricsAttached) parts.push(`${r.lyricsAttached} lyrics file${r.lyricsAttached === 1 ? '' : 's'} attached`);
@@ -284,6 +331,8 @@ async function runImport(files) {
     await db.kvSet('noteShown', true);
   }
   report.innerHTML = html;
+  clearTimeout(reportTimer);
+  if (!r.failed.length && !html.includes('<br>')) reportTimer = setTimeout(() => { report.hidden = true; }, 6000);   // a plain "3 added" steps aside by itself
   await library.reload(); await refreshEmpty();
   importing = false;
   app.lastReport = r;

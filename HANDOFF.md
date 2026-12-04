@@ -1,6 +1,6 @@
 # ASCII Player — handoff
 
-Last updated: 2026-12-03 (end of the first working day). Read this first, then
+Last updated: 2026-12-04 (second working day, version 3 published). Read this first, then
 `docs/superpowers/specs/2026-12-03-ascii-player-design.md` for the original design.
 This file is in a public repository: keep personal details out of it.
 
@@ -29,6 +29,12 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
   were too small (fixed); wanted "way way better" and more detailed art (done); liked the sun-and-mountains
   scene but said it "completely changed the concept" of SIGNAL, so it became its own mode (HORIZON) and
   SIGNAL went back to mirrored bars, improved.
+- Day 2 feedback: asked for more art modes "which are very very good", a library that is "way better and not
+  as complicated" with "a bit of satisfaction", covers for Spotify songs, visuals that work on Spotify songs.
+  Said do NOT change SIGNAL: the balanced version ("heavy sounds should feel heavy but not every beat should
+  push it up all the way", "way way cooler") must be a separate mode (SIGNAL 2). HORIZON: the mountains
+  "look glitchy" when they reach the camera, "black lines on the sun", and its music reactivity should be
+  "crazier" (all three addressed). Still says they "can't download the actual apps" on either device.
 - Offline playback is mandatory for their own files. They would like the app to replace Spotify.
 - They were disappointed that it is a web app ("I thought it was an actual app, it takes a lot of memory").
   Explained: native iPhone app needs a Mac and a paid Apple account; a packaged PC program uses the same engine.
@@ -38,48 +44,58 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
 
 - Own song files: import (files; folders on PC), IndexedDB storage, offline shell (service worker),
   lock-screen controls, queue/shuffle/repeat, playlists, likes, export/import of playlists and likes.
-- Library: search, SONGS / ARTISTS / PLAYLISTS (liked songs are the first playlist), PLAY and SHUFFLE,
-  per-song menu (play next, add to playlist, edit name, delete), settings panel.
-- Now playing: big drawn controls, like button, progress bar with times, lyrics panel.
+- Library (redesigned on day 2): search, one row of chips (ALL, SPOTIFY when connected, LIKED, ARTISTS, one
+  chip per playlist, + PLAYLIST), big PLAY and SHUFFLE, only the list scrolls. A song's ··· opens a sheet
+  that slides up (play next, add to playlist, new playlist, edit name, delete). Small pleasures: dancing bars
+  on the playing row, heart pop, rows gliding in, title that types itself in, ASCII import progress bar.
+- Now playing: big drawn controls, like button, progress bar with times, small cover picture, lyrics panel
+  (lines fade out before the controls; the panel scrolls only itself, never the page).
 - Lyrics: embedded, sidecar `.lrc/.txt`, or lrclib.net (looked up quietly when a song starts, cached).
   "Artist - Title" file names are split into artist and title.
-- Art modes: ROSE, SIGNAL (mirrored spectrum), HORIZON (sun, mountains, road), RAIN, VOID, COVER.
+- Art modes: ROSE, SIGNAL (mirrored spectrum, left as the person likes it), SIGNAL 2 (mirrored up and down,
+  echoes, squared dynamics: only heavy hits reach the edge, turn red and send a shockwave), HORIZON (sun,
+  mountains, road; beats travel down the road), PULSAR (stacked ridgelines), FLAME, HEART, RAIN, VOID, COVER.
   Glyph-sheet renderer (`js/visuals/engine.js`), small cells, 70-step ramp, frame skipping on slow devices.
+  The engine gives every mode `ctx.level(p)`, `ctx.bass`, `ctx.kick` (hard low hit), `ctx.loud`.
 - Visuals follow the real music: each stored song is decoded once off the playback path
   (`js/analyze.js`, `js/spectrum.js`) into a 24-band, 30 fps table kept in IndexedDB. A guard switches
   measuring off if the app was killed twice while measuring (`measuring` counter in the kv store).
+- Spotify songs (and own songs not measured yet) get a music-like pattern from `js/synth.js` (tempo, drums,
+  sections derived from the track id), because Spotify gives no access to its audio. It is not the real sound.
+- Spotify covers: shown as the untouched picture (small next to the title and in search results; large in
+  COVER mode with the characters glowing around it), linked to the song on Spotify.
 - Install help: an INSTALL APP button (top of the art screen and in settings), shown only in a browser tab.
 - Spotify section (online only): the person pastes their own Spotify Client ID in settings, logs in (PKCE,
-  no secret), then searches songs/artists/albums under LIBRARY → SPOTIFY. Playback tries Spotify's in-browser
+  no secret), then searches songs/artists/albums under LIBRARY → SPOTIFY (searching your own songs also offers the same search on Spotify). Playback tries Spotify's in-browser
   player first (`js/spotifyplayer.js`); if that is unavailable it remote-controls an open Spotify app.
   `deck` in `js/app.js` merges the two sources (device songs, Spotify) for the screens.
 
 ## Verified, and not verified
 
-Verified here (desktop Chromium, automated): `npm test` = 43 unit tests + 9 browser sections, including a
+Verified here (desktop Chromium, automated): `npm test` = 48 unit tests + 9 browser sections, including a
 simulated Spotify (login redirect, token exchange, search, in-app playback, fallback to a remote device).
 Upgrade from the first published version keeps songs and likes (`tools/dev/upgrade.mjs`).
 Live files matched the tested build after the last publish.
 
-Reported working by the person on the iPhone (first version only): playback, auto-advance, locked-screen
-playback and controls, airplane mode.
+Reported working by the person on the iPhone: playback, auto-advance, airplane mode, locked-screen playback
+and controls (also in version 2), Spotify connected and working at least by remote control (a song tapped in
+the Spotify app shows up in ASCII Player).
 
 **Not verified by anyone yet — ask the person:**
 
-1. iPhone, version 2: does music keep playing with the screen locked, especially in the first seconds of a
-   song never played before (that is when the song is measured)?
-2. iPhone: do lyrics show up now?
-3. iPhone: is the art smooth, mainly SIGNAL and HORIZON?
-4. Spotify with the real service has never run. Unknowns on iPhone: does the login return to the installed
-   app or get stuck in Safari; does sound start inside the app; does it survive the screen locking.
-   They had not yet created the Spotify developer app when we stopped (steps are in the app: SETTINGS → Spotify → HOW).
-5. PC: they could not find Edge's install menu. The site passes Chromium's install checks; the in-app
-   button was added for this. Whether Edge on their PC installs it is unknown (a managed PC can block it).
+1. Installing: they say they still cannot get "the actual app" on iPhone or PC. Unknown what they see. Ask
+   exactly what happens after tapping INSTALL APP on each device (does a list of steps open, or a browser
+   prompt?) and which app the page is open in. The help now warns when the page is inside another app's
+   browser and offers COPY LINK.
+2. iPhone: do lyrics show up now, and do they stay clear of the play controls? (They overlapped on phone and
+   PC; could not be reproduced in Chromium, fixed on suspicion: `scrollIntoView` replaced, fade masks added.)
+3. iPhone: are the new modes smooth (HORIZON is the heaviest)?
+4. Spotify on iPhone: does sound play inside the app, or only through the Spotify app? Do covers show?
 
 ## Next steps, in order
 
-1. Collect the answers above and fix what they show. Likely follow-ups: if Spotify in-app playback fails or
-   stops on lock on iPhone, improve the remote-control path (device picker, clearer messages).
+1. Collect the answers above and fix what they show. Likely follow-ups: installing; if Spotify in-app
+   playback fails on iPhone, improve the remote-control path (device picker, clearer messages).
 2. Their open wish: syncing songs/playlists between phone and PC ("stage 2" in the design; not started;
    they use no cloud storage).
 3. Possibly: lighter mode for memory/CPU; a packaged PC program only if they still want it after the explanation.
@@ -93,7 +109,9 @@ playback and controls, airplane mode.
   not possible legally; say so plainly when it comes up.
 - Spotify developer rules: do not alter album covers (COVER mode must never ASCII-fy Spotify artwork), link
   tracks back to Spotify, personal non-commercial use only. One grey area was disclosed to the person: the
-  policy forbids synchronising recordings with "visual media"; the art does not follow Spotify audio.
+  policy forbids synchronising recordings with "visual media"; the art does not follow Spotify audio (it
+  moves to a generated pattern, see `js/synth.js`).
+- SIGNAL stays as it is unless the person asks otherwise; experiments go into separate modes.
 - No Web Audio on the playback path on iPhone (it can stop playback when the screen locks). Offline decoding
   for measuring is separate and guarded.
 - The person must never be asked to send passwords, tokens or a Spotify client secret in chat.
@@ -104,7 +122,10 @@ playback and controls, airplane mode.
 - `npm test` runs everything; `node tests/e2e/smoke.spec.js <section>` runs one browser section
   (import, player, library, lyrics, backup, offline, review, v2, spotify).
 - Write a failing test first for behaviour changes; look at screenshots for anything visual:
-  - `node tools/dev/art.mjs <out-dir> rose,signal,horizon,rain,void` — art modes on phone and PC sizes, with fps.
+  - `node tools/dev/art.mjs <out-dir> rose,signal,horizon,rain,void` — art modes inside the app with a measured
+    test song, phone and PC sizes, with fps.
+  - `node tools/dev/mode.mjs <mode> <out-dir> 3,6,9 [idle]` — one mode by itself, fed by the music-like pattern
+    (what Spotify songs get), with draw cost per frame.
   - `node tools/dev/ui.mjs <out-dir>` — every library/now-playing screen.
   - `node tools/dev/sp.mjs <out-dir>` — Spotify screens against a simulated Spotify.
   - `node tools/dev/checkflat.mjs <flat-dir>` — the flat copy loads, imports, plays offline.

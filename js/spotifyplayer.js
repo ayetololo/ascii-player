@@ -1,6 +1,7 @@
 // Plays Spotify tracks. First choice: inside this app, through Spotify's own
 // in-browser player. If the browser cannot do that, it remote-controls a
 // Spotify app that is open on this or another device.
+import { covers } from './spotify.js';
 const SDK_URL = 'https://sdk.scdn.co/spotify-player.js';
 
 export function createSpotifyPlayback({ spotify }) {
@@ -23,7 +24,8 @@ export function createSpotifyPlayback({ spotify }) {
   const known = uri => list.find(t => t.uri === uri);
   const fromSdk = t => t && (known(t.uri) || known(t.linked_from && t.linked_from.uri) || {
     id: 'sp:' + (t.id || t.uri), uri: t.uri, title: t.name, artist: (t.artists || []).map(a => a.name).join(', '), album: (t.album && t.album.name) || '',
-    duration: 0, url: t.id ? 'https://open.spotify.com/track/' + t.id : '', spotify: true });
+    duration: 0, url: t.id ? 'https://open.spotify.com/track/' + t.id : '', spotify: true,
+    ...covers(t.album && t.album.images && [...t.album.images].sort((a, b) => (b.height || 0) - (a.height || 0))) });
   function onSdkState(st) {
     if (mode !== 'here') return;
     if (!st) return update(cur, false, pos, dur);        // playback moved to another device
