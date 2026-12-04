@@ -52,8 +52,10 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
 
 - Own song files: import (files; folders on PC), IndexedDB storage, offline shell (service worker),
   lock-screen controls, queue/shuffle/repeat, playlists, likes, export/import of playlists and likes.
-- Library (redesigned on day 2): search, one row of chips (ALL, SPOTIFY when connected, LIKED, ARTISTS, one
-  chip per playlist, + PLAYLIST), big PLAY and SHUFFLE, only the list scrolls. A song's ··· opens a sheet
+- Library (redesigned on day 2, Spotify-first since version 4): search, one row of chips. With Spotify
+  connected it opens on SPOTIFY and reads SPOTIFY, LIKED, MY SONGS, ARTISTS, playlists, + PLAYLIST (offline it
+  opens on MY SONGS); not connected: ALL, LIKED, ARTISTS as before. Big PLAY and SHUFFLE, only the list scrolls.
+  The top-left button of the library is CLOSE (the Spotify pages have their own < BACK). A song's ··· opens a sheet
   that slides up (play next, add to playlist, new playlist, edit name, delete). Small pleasures: dancing bars
   on the playing row, heart pop, rows gliding in, title that types itself in, ASCII import progress bar.
 - Now playing: big drawn controls, like button, progress bar with times, small cover picture, lyrics panel
@@ -92,6 +94,13 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
   i.scdn.co, which allows it) with a calm, smoothed glow around it; PICTURE lays the untouched picture on top.
   Dark covers are stretched to the full character range (`engine.setCover`). Songs link to Spotify either way.
 - Install help: an INSTALL APP button (top of the art screen and in settings), shown only in a browser tab.
+- Spotify browsing (`js/ui/spotifyview.js`, `js/splists.js`): home = RECENT (last 30 played here, kv
+  `spRecent`); search results with MORE SONGS / ARTISTS / ALBUMS (10 per request with `offset`, the limit for
+  development-mode apps); artist page (songs via search `artist:"name"` because the top-tracks endpoint is gone,
+  albums and singles with year); album page (cover, PLAY, numbered tracks). Hearts on every Spotify row and on
+  the now-playing bar; liked Spotify songs live in kv `spLiked` (not in Spotify's own library), show first
+  under LIKED, and travel in the backup file (`spotifyLiked`). PLAY on LIKED starts the Spotify likes when
+  there are any and there is internet. Not done: Spotify songs in playlists.
 - Spotify section (online only): the person pastes their own Spotify Client ID in settings, logs in (PKCE,
   no secret), then searches songs/artists/albums under LIBRARY → SPOTIFY (searching your own songs also offers the same search on Spotify). Playback tries Spotify's in-browser
   player first (`js/spotifyplayer.js`); if that is unavailable it remote-controls an open Spotify app.
@@ -99,7 +108,7 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
 
 ## Verified, and not verified
 
-Verified here (desktop Chromium, automated): `npm test` = 51 unit tests + 9 browser sections, including a
+Verified here (desktop Chromium, automated): `npm test` = 71 unit tests + 9 browser sections, including a
 simulated Spotify (login redirect, token exchange, search, in-app playback, fallback to a remote device).
 Upgrade from the first published version keeps songs and likes (`tools/dev/upgrade.mjs`).
 Live files matched the tested build after the last publish.
@@ -118,6 +127,11 @@ the Spotify app shows up in ASCII Player).
    PC; could not be reproduced in Chromium, fixed on suspicion: `scrollIntoView` replaced, fade masks added.)
 3. iPhone: are the new modes smooth (ROSE, SIGNAL 2 and HORIZON are the heaviest)? Does LIGHT help?
 4. Spotify on iPhone: does sound play inside the app, or only through the Spotify app? Do covers show?
+5. Version 4: do ASCII covers appear for Spotify songs; does the art move on the beat for songs the note under
+   SETTINGS → Spotify calls "real beat" (with remote control the position is polled every 2.5 s and eased, so
+   it may sit slightly early or late); do MORE SONGS and the artist/album pages work against the real Spotify
+   (search `offset`, `artist:"name"` search and `/albums/{id}/tracks` paging were only tested against a
+   simulated Spotify).
 
 ## Next steps, in order
 
@@ -156,11 +170,16 @@ the Spotify app shows up in ASCII Player).
     (what Spotify songs get), with draw cost per frame.
   - `node tools/dev/ui.mjs <out-dir>` — every library/now-playing screen.
   - `node tools/dev/sp.mjs <out-dir>` — Spotify screens against a simulated Spotify.
+  - `node tools/dev/browse.mjs <out-dir> [phone|pc|narrow]` — Spotify home, results, artist, album, LIKED; warns
+    about anything sticking out of the screen or too small to tap.
   - `node tools/dev/checkflat.mjs <flat-dir>` — the flat copy loads, imports, plays offline.
   - `node tools/dev/upgrade.mjs <v1-flat-dir> <new-flat-dir> <scratch-dir>` — upgrade keeps the library
     (build the v1 flat copy from the commit "tools: write a single-folder copy…" with `tools/flat.mjs`).
   - `node tools/dev/install.mjs <url>` — Chromium's installability verdict; `livebtn.mjs` checks the live button.
 - Everything was tested in Chromium only. Nothing has run on WebKit; the person is the iPhone tester.
+- Cloud environment "ascii-player" (made on day 2) additionally allows musicbrainz.org, acousticbrainz.org and
+  i.scdn.co, so the beat lookup and real covers can be tried from here (`curl`; node's fetch does not use the
+  proxy).
 - Cloud-session notes from the first day: pushing to this repository works once the Claude GitHub App is
   installed on it (it is). `ayetololo.github.io` and `raw.githubusercontent.com` were reachable;
   `developer.spotify.com`, `api.spotify.com` and `accounts.spotify.com` were not, so Spotify facts came from

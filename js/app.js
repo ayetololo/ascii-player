@@ -29,6 +29,7 @@ import { createLyricsView } from './ui/lyricsview.js';
 import { createSpotify } from './spotify.js';
 import { createSpotifyPlayback } from './spotifyplayer.js';
 import { createSpotifyView } from './ui/spotifyview.js';
+import { createTrackList } from './splists.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -77,13 +78,21 @@ $('note').onclick = () => { $('note').hidden = true; };
 spotifyPlay.on('note', note);
 
 // ----- likes -----
-async function paintLike(pop = false) { const s = deck.state().song; art.setLiked(!!s && (await db.kvGet('liked', [])).includes(s.id), pop); }
+// Own songs: a list of song ids (kv 'liked'). Spotify songs: the tracks themselves, kept on this device only
+// (kv 'spLiked', newest first). The Spotify songs played lately are kept the same way (kv 'spRecent', 30 at most).
+const spKv = { get: db.kvGet, set: db.kvSet };
+const spLiked = createTrackList({ kv: spKv, key: 'spLiked', max: 2000 }), spRecent = createTrackList({ kv: spKv, key: 'spRecent', max: 30 });
+const nowId = () => { const s = deck.state().song; return s ? s.id : null; };
+async function paintLike(pop = false) { const s = deck.state().song; art.setLiked(!!s && (s.spotify ? spLiked.has(s.id) : (await db.kvGet('liked', [])).includes(s.id)), pop); }
 async function toggleLike() {
-  const s = deck.state().song; if (!s || s.spotify) return;
-  const liked = await db.kvGet('liked', []);
-  await db.kvSet('liked', liked.includes(s.id) ? liked.filter(x => x !== s.id) : [...liked, s.id]);
+  const s = deck.state().song; if (!s) return;
+  if (s.spotify) await spLiked.toggle(s);
+  else {
+    const liked = await db.kvGet('liked', []);
+    await db.kvSet('liked', liked.includes(s.id) ? liked.filter(x => x !== s.id) : [...liked, s.id]);
+  }
   await paintLike(true);
-  if (!lib.hidden) await library.reload();
+  if (!lib.hidden) await (s.spotify ? library.render() : library.reload());
 }
 const art = createArtUi({ engine, player: deck, onMode: m => { db.kvSet('mode', m); paintCover(); }, onLike: toggleLike });
 
@@ -104,8 +113,10 @@ const lyricsView = createLyricsView({ player: deck, load: loadLyrics });
 function playSongs(ids, index = 0) { levels?.ensure(); player.prime(); return player.playIds(ids, index); }
 app.playSongs = playSongs;
 const library = createLibraryUi({
-  db, queue, player, spotifyOn: () => spotify.connected(),
+  db, queue, player, spotifyOn: () => spotify.connected(), spLiked, currentId: nowId,
   actions: {
+    spotifyShown: () => spotifyView.shown(),
+    spotifyPlay: (tracks, index) => playSpotify(tracks, index),
     play: playSongs,
     playList(ids, shuffle) {
       queue.setShuffle(shuffle); db.kvSet('shuffle', shuffle);
@@ -172,22 +183,29 @@ $('copyLink').onclick = async () => {
 };
 
 // ----- spotify -----
+// Every Spotify list (search results, an album, RECENT, liked songs) starts playing through here.
+async function playSpotify(tracks, index) {
+  if (!spotify.connected()) return note('Connect Spotify under SETTINGS to play this song.');
+  if (navigator.onLine === false) return note('No internet. Spotify only works online.');
+  spotifyPlay.activate();                                         // inside the tap, so a phone allows the sound
+  deck.useSpotify();
+  // a very long list is handed to Spotify from the tapped song on, 100 songs at most
+  const long = tracks.length > 100, list = long ? tracks.slice(index, index + 100) : tracks.slice();
+  try { await spotifyPlay.playTracks(list, long ? 0 : index); }
+  catch (e) { note(e.reason === 'PREMIUM_REQUIRED' ? 'Spotify only lets Premium accounts play from other apps.' : 'Spotify: ' + e.message); }
+}
 const spotifyView = createSpotifyView({
-  spotify, box: $('spList'), currentId: () => { const s = deck.state().song; return s ? s.id : null; },
-  async onPlay(tracks, index) {
-    spotifyPlay.activate();                                       // inside the tap, so a phone allows the sound
-    deck.useSpotify();
-    try { await spotifyPlay.playTracks(tracks, index); }
-    catch (e) { note(e.reason === 'PREMIUM_REQUIRED' ? 'Spotify only lets Premium accounts play from other apps.' : 'Spotify: ' + e.message); }
-  },
+  spotify, box: $('spList'), currentId: nowId, likes: spLiked, recent: spRecent, onPlay: playSpotify, onLike: () => paintLike(), note,
 });
-deck.on('track', () => { if (!lib.hidden && !$('spList').hidden) spotifyView.render(); });
+deck.on('track', () => { if (lib.hidden) return; if (!$('spList').hidden) spotifyView.render(); else library.render(); });
+// Spotify songs played from this app are remembered for the RECENT list.
+deck.on('track', song => { if (song && song.spotify) spRecent.add(song).catch(e => console.warn(e)); });
 function paintSpotify() {
   const on = spotify.connected(), st = $('spStatus');
   $('spConnect').textContent = on ? 'DISCONNECT' : 'CONNECT';
   $('spClientId').hidden = on;
   if (!on) $('spClientId').value = spotify.clientId();
-  st.textContent = on ? 'Connected' + (spotify.userName() ? ' as ' + spotify.userName() : '') + '. Search under LIBRARY → SPOTIFY.' : 'Not connected. Online only, needs Premium.';
+  st.textContent = on ? 'Connected' + (spotify.userName() ? ' as ' + spotify.userName() : '') + '. Open LIBRARY to search it.' : 'Not connected. Online only, needs Premium.';
   st.classList.toggle('ok', on);
   if (on) spotifyPlay.warm();
   library.render(); paintArtNote();
@@ -205,6 +223,7 @@ $('spConnect').onclick = async () => {
 // Spotify sends the person back here with a one-time code in the address.
 async function finishSpotifyLogin() {
   await spotify.init();
+  await Promise.all([spLiked.load(), spRecent.load()]);
   const query = new URLSearchParams(location.search);
   if (query.has('code') || query.has('error')) {
     history.replaceState(null, '', location.pathname);
@@ -395,6 +414,7 @@ let importing = false, reportTimer = 0;
 async function runImport(files) {
   if (!files.length) return;
   importing = true;
+  library.openTab('songs');                                     // the new songs appear under the own songs
   await showLibrary(true);
   clearTimeout(reportTimer);
   report.hidden = false; report.textContent = 'Reading files…';
@@ -429,8 +449,8 @@ if (!isIOS() && 'webkitdirectory' in HTMLInputElement.prototype) { $('folderRow'
 const backupReport = $('backupReport');
 const say = html => { backupReport.hidden = false; backupReport.innerHTML = html; };
 $('exportBackup').onclick = async () => {
-  const [songs, playlists, liked] = await Promise.all([db.allSongs(), db.playlists(), db.kvGet('liked', [])]);
-  const file = new File([exportBackup({ songs, playlists, liked })], 'ascii-player-backup.json', { type: 'application/json' });
+  const [songs, playlists, liked] = await Promise.all([db.allSongs(), db.playlists(), db.kvGet('liked', []), spLiked.load()]);
+  const file = new File([exportBackup({ songs, playlists, liked, spLiked: spLiked.all() })], 'ascii-player-backup.json', { type: 'application/json' });
   if (isIOS() && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
     catch (err) { if (err && err.name === 'AbortError') return; /* otherwise fall back to a normal download */ }
@@ -454,8 +474,10 @@ $('backupPick').addEventListener('change', async e => {
     }
     const liked = [...new Set([...(await db.kvGet('liked', [])), ...r.liked])];
     await db.kvSet('liked', liked);
+    await spLiked.merge(r.spLiked);                             // liked Spotify songs: the ones not here yet are added
+    paintLike();
     const pl = n => `${n} playlist${n === 1 ? '' : 's'}`, sg = n => `${n} song${n === 1 ? '' : 's'}`;
-    say(`Imported <b>${pl(r.playlists.length)}</b>, <b>${r.liked.length} liked</b>.` + (r.missing ? ` ${sg(r.missing)} in the backup ${r.missing === 1 ? 'is' : 'are'} not on this device and ${r.missing === 1 ? 'was' : 'were'} skipped.` : ''));
+    say(`Imported <b>${pl(r.playlists.length)}</b>, <b>${r.liked.length} liked</b>${r.spLiked.length ? `, <b>${r.spLiked.length} liked Spotify song${r.spLiked.length === 1 ? '' : 's'}</b>` : ''}.` + (r.missing ? ` ${sg(r.missing)} in the backup ${r.missing === 1 ? 'is' : 'are'} not on this device and ${r.missing === 1 ? 'was' : 'were'} skipped.` : ''));
     await library.reload();
   } catch (err) {
     say(`<span class="bad">${esc(err.message === 'Not an ASCII Player backup' ? err.message : 'That file could not be read.')}</span>`);

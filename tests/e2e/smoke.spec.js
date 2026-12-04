@@ -104,6 +104,9 @@ const sections = {
     const { page, context } = await fresh();
     await importFiles(page, ['a.wav', '03 - My_Song (1).wav', 'c.wav']);
     await openLib(page);
+    // without Spotify the own songs come first, as before, and there is no Spotify chip
+    assert.deepEqual((await page.locator('#tabs button').allTextContents()).slice(0, 3), ['ALL', 'LIKED', 'ARTISTS']);
+    assert.equal(await page.getAttribute('[data-tab=songs]', 'aria-current'), 'true');
     await page.click('[data-tab=songs]');
     assert.equal(await page.locator('.row[data-id]').count(), 3);
     await page.fill('#search', 'my so');
@@ -656,33 +659,62 @@ const sections = {
     await p.waitForFunction(() => /Glass Harbor/.test(document.querySelector('#npTitle').textContent));
     assert.deepEqual(w.seen.play.at(-1).body, { uris: ['spotify:track:t3', 'spotify:track:t2'], offset: { position: 1 } });
     await p.waitForSelector('#list .row.current[data-sp="sp:t2"]');
-    // PLAY on LIKED still starts your own liked songs
+    // PLAY on LIKED starts from the top of the list: the liked Spotify songs
     await p.click('#playAll');
+    await p.waitForFunction(() => /Low Tide/.test(document.querySelector('#npTitle').textContent));
+    assert.deepEqual(w.seen.play.at(-1).body, { uris: ['spotify:track:t3', 'spotify:track:t2'], offset: { position: 0 } });
+    // an own liked song starts by tapping it
+    await p.click('#list .row[data-id] .rowmain');
     await p.waitForFunction(() => window.__app.deck.source() === 'device' && window.__app.deck.state().song?.title === 'a');
     // recently played: after reopening the library, Spotify's home lists what was played, newest first
     await p.click('#closeLibrary'); await p.click('#openLibrary');
     await p.click('#spTab');
     await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 3);
     assert.match(await p.textContent('#spList .sec'), /RECENT/);
-    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Glass Harbor', 'Low Tide', 'Paper Lanterns']);
+    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Low Tide', 'Glass Harbor', 'Paper Lanterns']);
     assert.equal(await p.getAttribute('#spList .row[data-sp="sp:t2"] [data-act=like]', 'aria-pressed'), 'true', 'hearts show in every Spotify list');
-    await p.click('#spList .row[data-sp="sp:t3"] .rowmain');
-    await p.waitForFunction(() => /Low Tide/.test(document.querySelector('#npTitle').textContent));
-    assert.deepEqual(w.seen.play.at(-1).body, { uris: ['spotify:track:t2', 'spotify:track:t3', 'spotify:track:t1'], offset: { position: 1 } });
+    await p.click('#spList .row[data-sp="sp:t2"] .rowmain');
+    await p.waitForFunction(() => /Glass Harbor/.test(document.querySelector('#npTitle').textContent));
+    assert.deepEqual(w.seen.play.at(-1).body, { uris: ['spotify:track:t3', 'spotify:track:t2', 'spotify:track:t1'], offset: { position: 1 } });
     // one song can be looked up by its id, with its recording code
     assert.deepEqual(await p.evaluate(() => window.__app.spotify.track('t1').then(t => [t.id, t.isrc])), ['sp:t1', 'ISRC-t1']);
     // likes and recents survive a restart; the library opens on Spotify again
     await p.reload();
     await p.waitForFunction(() => window.__app && window.__app.ready);
+    // without internet the library opens on the own songs instead (Spotify cannot play then)
+    await w.context.setOffline(true);
+    await openLib(p);
+    await p.waitForSelector('[data-tab=songs][aria-current=true]');
+    assert.ok(await p.locator('#spTab').isVisible());
+    await p.click('#closeLibrary');
+    await w.context.setOffline(false);
     await openLib(p);
     await p.waitForSelector('#spTab[aria-current=true]');
-    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Low Tide', 'Glass Harbor', 'Paper Lanterns']);
+    await p.waitForSelector('#spList .row[data-sp]');
+    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Glass Harbor', 'Low Tide', 'Paper Lanterns']);
     await p.click('[data-tab=liked]');
     assert.deepEqual(await titles('#list .row[data-sp]'), ['Low Tide', 'Glass Harbor']);
     // un-liking removes the song from LIKED
     await p.click('#list .row[data-sp="sp:t3"] [data-act=like]');
     await p.waitForFunction(() => document.querySelectorAll('#list .row[data-sp]').length === 1);
     assert.deepEqual(await p.evaluate(() => window.__app.db.kvGet('spLiked', []).then(l => l.map(t => t.id))), ['sp:t2']);
+    // a song that the open music databases know: the art moves on its real beat, and the answer is kept
+    const mb = [];
+    await w.context.route(/^https:\/\/(musicbrainz|acousticbrainz)\.org\//, route => {
+      const u = decodeURIComponent(route.request().url()), ok = body => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
+      mb.push(u);
+      if (u.includes('musicbrainz.org/ws/2/recording?query=isrc:ISRC1&')) return ok({ recordings: [{ id: 'rec-1' }] });
+      if (u.includes('/low-level?recording_ids=rec-1')) return ok({ 'rec-1': { 0: { metadata: { audio_properties: { length: 60.3 } } } }, mbid_mapping: {} });
+      if (u.endsWith('/api/v1/rec-1/low-level')) return ok({ rhythm: { bpm: 120, beats_position: Array.from({ length: 110 }, (_, i) => 0.4 + i * 0.5), beats_loudness: { mean: 0.05 } }, lowlevel: { barkbands: { mean: Array.from({ length: 27 }, (_, i) => 0.004 / (1 + i)) } } });
+      return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{}' });
+    });
+    await p.click('#tabs [data-tab=spotify]'); await p.fill('#search', 'song');
+    await p.waitForSelector('#spList .row[data-sp="sp:m1"]');
+    await p.click('#spList .row[data-sp="sp:m1"] .rowmain');
+    await p.waitForFunction(() => window.__app.artSource === 'real beat', null, { timeout: 10000 });
+    assert.match(await p.textContent('#spArtNote'), /real beat/);
+    assert.ok(await p.evaluate(() => window.__app.db.kvGet('spBeats').then(k => k['sp:m1'] && k['sp:m1'].beats.length === 110)), 'kept, so it is not asked again');
+    assert.ok(mb.some(u => u.includes('isrc:ISRC1')), 'looked up by the recording code Spotify gives');
     // the backup file carries liked Spotify songs to another device
     await p.click('#openSettings');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#exportBackup')]);
@@ -710,7 +742,8 @@ for (const name of want) {
     console.log(`ok   ${name}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 6).join('\n     ')}`);
+    const at = (String(e.stack).match(/smoke\.spec\.js:\d+/) || [''])[0];                // the line of the check that failed
+    console.log(`FAIL ${name}${at ? ' (' + at + ')' : ''}\n     ${String(e.message).split('\n').slice(0, 6).join('\n     ')}`);
   }
 }
 await browser.close(); server.close();

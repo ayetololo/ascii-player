@@ -20,7 +20,11 @@ export const toTrack = (t, album, images) => t && t.uri ? {
   isrc: (t.external_ids && t.external_ids.isrc) || '',
 } : null;
 // An album as the lists show it. `year` is the release year, when Spotify gives one.
-const toAlbum = a => ({ id: a.id, name: a.name, artist: names(a.artists), artistId: (a.artists && a.artists[0] && a.artists[0].id) || '', year: String(a.release_date || '').slice(0, 4), ...covers(a.images) });
+// `lead` is the first artist (id and name), so the screen can lead on to that artist's page.
+const toAlbum = a => {
+  const first = (a.artists || []).find(x => x && x.id && x.name);
+  return { id: a.id, name: a.name || '', artist: names(a.artists), lead: first ? { id: first.id, name: first.name } : null, year: String(a.release_date || '').slice(0, 4), ...covers(a.images) };
+};
 // Spotify hands newer apps at most 10 results per request; the screens ask for further pages.
 export const PAGE = 10;
 
@@ -126,6 +130,8 @@ export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a)
       return { ...toAlbum(a), tracks: raw.filter(Boolean).map(t => toTrack(t, a.name, a.images)).filter(Boolean) };
     },
     track: async id => toTrack(await api('GET', '/tracks/' + encodeURIComponent(id))),
+    // An artist's name and picture.
+    async artist(id) { const a = await api('GET', '/artists/' + encodeURIComponent(id)); return a && a.id ? { id: a.id, name: a.name || '', ...covers(a.images) } : null; },
 
     async devices() { const r = await api('GET', '/me/player/devices'); return (r && r.devices) || []; },
     play: (deviceId, uris, position = 0) => api('PUT', '/me/player/play?device_id=' + encodeURIComponent(deviceId), uris ? { uris, offset: { position } } : undefined),

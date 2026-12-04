@@ -48,7 +48,7 @@ export function createArtUi({ engine, player, onMode, onLike }) {
     scramble(title.querySelector('b'), song ? song.title : 'Nothing playing');
     title.querySelector('span').textContent = song ? song.artist : '';
     document.title = song ? `${song.title} — ASCII Player` : 'ASCII Player';
-    like.disabled = !song || !!song.spotify;
+    like.disabled = !song;
     link.hidden = !(song && song.spotify && song.url); if (!link.hidden) link.href = song.url;
   }
   showSong(null);

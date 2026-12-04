@@ -242,6 +242,43 @@ body.playing .eq i { animation-play-state: running; }
 
 /* spotify */
 .sec { font-size: 12px; letter-spacing: .16em; color: var(--dim); font-weight: 400; margin: 14px 0 0; }
+.sec:first-child { margin-top: 2px; }
+/* spotify browsing: rows with a picture, MORE buttons, and the artist and album pages */
+#spList.fresh .row, #spList.fresh .group, #spList.fresh .pagehead { animation: glide .26s ease-out backwards; animation-delay: calc(var(--i, 0) * 18ms); }
+.group.pic { padding: 0; }
+.group.pic .rowmain { flex: 1; }
+.rowmain .no { width: 24px; flex: none; text-align: right; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.row.current .no { color: var(--red); }
+.more {
+  display: block; width: 100%; min-height: 46px; margin: 10px 0 6px; border: 1px dashed var(--line); color: var(--dim); letter-spacing: .14em; font-size: 12px;
+  transition: transform .08s, border-color .15s, color .15s;
+}
+.more:hover, .more:active { border-color: var(--red); color: var(--red); }
+.more:active { transform: scale(.98); }
+.more:disabled { color: var(--dim); border-color: var(--line); }
+.pagebar { position: sticky; top: 0; z-index: 1; background: var(--bg); padding-bottom: 10px; }
+.pagebar button {
+  border: 1px solid var(--line); padding: 11px 14px; letter-spacing: .12em; font-size: 12px; min-height: 42px; background: var(--bg);
+  transition: transform .08s, border-color .15s, color .15s;
+}
+.pagebar button:hover, .pagebar button:active { border-color: var(--red); color: var(--red); }
+.pagebar button:active { transform: scale(.96); }
+.pagehead { display: flex; align-items: center; gap: 14px; padding: 2px 0 14px; border-bottom: 1px solid var(--line); }
+.pagehead .big { width: 96px; height: 96px; flex: none; object-fit: cover; border-radius: 4px; background: var(--panel); display: block; }
+.pagehead .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.pagehead .kind { font-size: 11px; letter-spacing: .16em; color: var(--dim); }
+.pagehead b { font-size: 18px; line-height: 1.25; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.pagehead .sub { color: var(--dim); font-size: 12px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pagehead .sub button { color: var(--fg); padding: 11px 0; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.pagehead .sub button:active { color: var(--red); }
+.playall {
+  display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px; margin-top: 6px; background: var(--red); color: #fff;
+  font-weight: 700; letter-spacing: .14em; font-size: 12px; transition: transform .08s;
+}
+.playall svg { width: 16px; height: 16px; }
+.playall:active { transform: scale(.95); }
+/* the narrowest phones: the three buttons above the search box stay on one line */
+@media (max-width: 350px) { #library .bar button { padding: 11px 9px; letter-spacing: .06em; } }
 #spClientId { width: 100%; background: var(--panel); border: 1px solid var(--line); padding: 12px; margin-top: 10px; font-size: 16px; border-radius: 0; flex: none; }
 #spStatus.ok { color: var(--fg); }
 #npLink { display: inline-block; color: var(--dim); font-size: 11px; letter-spacing: .12em; text-decoration: none; padding: 2px 0; }
