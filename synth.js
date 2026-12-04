@@ -6,11 +6,14 @@ const rnd = (a, b) => { const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; 
 const hit = (phase, sharp) => Math.exp(-phase * sharp);            // phase: beats since the hit
 const frac = x => x - Math.floor(x);
 
-export function synthLevels(seed, t, out) {
-  const h = hashStr(String(seed)), bpm = 84 + (h % 60), style = (h >>> 8) % 3, key = (h >>> 12) % 5;
-  const beat = Math.max(0, t) * bpm / 60, bar = Math.floor(beat / 4), inBar = beat - bar * 4;
-  // sections of 8 bars: quiet, building, full, break ... chosen per song
-  const sec = Math.floor(bar / 8), shape = [0.5, 0.75, 1, 1, 0.6, 1, 1, 0.85][(sec + (h >>> 16)) % 8];
+// `real` (optional) ties the pattern to a song's real beat: { clock: seconds -> beat count, tilt: loudness
+// share per band, kick: how hard the drum lands }. Then every beat of the song gets a drum hit.
+export function synthLevels(seed, t, out, real) {
+  const h = hashStr(String(seed)), bpm = 84 + (h % 60), style = real ? 0 : (h >>> 8) % 3, key = (h >>> 12) % 5;
+  const beat = real ? real.clock(t) : Math.max(0, t) * bpm / 60, bar = Math.floor(beat / 4), inBar = beat - bar * 4;
+  // sections of 8 bars: quiet, building, full, break ... chosen per song (kept mild when the beat is real:
+  // where a song really gets quiet is not known)
+  const sec = Math.floor(bar / 8), shape0 = [0.5, 0.75, 1, 1, 0.6, 1, 1, 0.85][(sec + (h >>> 16)) % 8], shape = real ? 0.8 + 0.2 * shape0 : shape0;
   const fill = bar % 8 === 7 && inBar >= 2;                         // a drum fill before the next section
   const full = shape >= 0.75;
 
@@ -19,6 +22,7 @@ export function synthLevels(seed, t, out) {
   const kicks = style === 0 ? [0, 1, 2, 3] : style === 1 ? [0, 1.5, 2, 3.5] : [0, 0.75, 2, 2.5];
   for (const k of kicks) { const p = inBar - k; if (p >= 0) kick = Math.max(kick, hit(p, 5)); }
   if (shape < 0.6) kick *= bar % 2 ? 0.25 : 0.6;
+  if (real) kick *= real.kick || 1;
   for (const k of [1, 3]) { const p = inBar - k; if (p >= 0) snare = Math.max(snare, hit(p, 4.2)); }
   if (fill) snare = Math.max(snare, hit(frac(inBar * 4) / 4, 9) * (0.5 + 0.5 * frac(inBar)));
   if (!full) snare *= 0.35;
@@ -45,6 +49,7 @@ export function synthLevels(seed, t, out) {
     v += (hat * 0.5 + crash * 0.7) * (0.6 + 0.4 * rnd(b + 40, Math.floor(beat * step))) * Math.min(1, Math.max(0, (x - 13) / 6));
     v += melAmp * Math.exp(-Math.pow((x - mel) / 1.6, 2));
     v += pad * (0.6 + 0.4 * Math.sin(x * 0.7 + beat * 0.5)) * Math.exp(-Math.pow((x - 8) / 9, 2));
+    if (real && real.tilt) v *= real.tilt[Math.min(real.tilt.length - 1, Math.round(x))];
     out[b] = Math.max(0, Math.min(1, v * (0.25 + 0.75 * shape)));
   }
   return out;

@@ -1,24 +1,36 @@
-// The library screen: one search box, a row of chips (all songs, liked, artists,
-// each playlist), a list of songs, and a sheet that slides up for a song's options.
+// The library screen: one search box, a row of chips (Spotify when connected, liked,
+// own songs, artists, each playlist), a list of songs, and a sheet that slides up for
+// a song's options. With Spotify connected the screen opens on Spotify.
 import { searchSongs, sortSongs, groupBy, formatBytes, formatTime } from './meta.js';
 import { ICON } from './ui-icons.js';
+import { trackRow } from './ui-spotifyview.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const count = n => `${n} song${n === 1 ? '' : 's'}`;
 const EQ = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>';
 
-export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => false }) {
+export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => false, spLiked = null, currentId = null }) {
   const $ = id => document.getElementById(id);
   const list = $('list'), search = $('search'), tabs = $('tabs'), stats = $('libStats'), sheet = $('sheet'), panel = $('sheetPanel');
   const head = $('listHead'), headCount = $('listCount'), shuffleBtn = $('shuffleAll');
   // tab: 'songs' | 'liked' | 'artists' | 'pl:<id>' | 'spotify'.  open: the artist being looked at.
-  const ui = { tab: 'songs', open: null, menuFor: null, menuMode: 'main', drawn: '', sheetKey: '' };
+  // picked: a chip was chosen by hand. Until then the screen shows Spotify when it is connected (and there is internet).
+  const ui = { tab: 'songs', picked: false, open: null, menuFor: null, menuMode: 'main', drawn: '', sheetKey: '' };
   let songs = [], pls = [], liked = [], confirmDel = false;
+  const spLikes = () => (spLiked ? spLiked.all() : []);                 // liked Spotify songs, newest first
+  const nowId = () => (currentId ? currentId() : (player.state().song || {}).id);
+  const ownName = () => (spotifyOn() ? 'MY SONGS' : 'ALL');
+  function settle() {
+    if (!ui.picked) ui.tab = spotifyOn() && navigator.onLine !== false ? 'spotify' : 'songs';
+    if (ui.tab === 'spotify' && !spotifyOn()) ui.tab = 'songs';
+  }
   $('playAll').innerHTML = ICON.play + '<span>PLAY</span>'; shuffleBtn.innerHTML = ICON.shuffle + '<span>SHUFFLE</span>';
 
   async function reload() {
-    [songs, pls, liked] = await Promise.all([db.allSongs(), db.playlists(), db.kvGet('liked', [])]);
+    [songs, pls, liked] = await Promise.all([db.allSongs(), db.playlists(), db.kvGet('liked', []), spLiked ? spLiked.load() : null]);
     if (ui.tab.startsWith('pl:') && !playlist()) ui.tab = 'songs';
+    settle();
+    if (ui.tab === 'spotify') actions.spotifyShown();
     render();
     const est = await db.storageEstimate();
     stats.textContent = `${count(songs.length)} · ${formatBytes(est.usage)} used`;
@@ -28,13 +40,14 @@ export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => 
   const playlist = () => (ui.tab.startsWith('pl:') ? pls.find(p => p.id === ui.tab.slice(3)) : null);
 
   function rowHtml(s, i) {
-    const cur = player.state().song, isCur = cur && cur.id === s.id, on = liked.includes(s.id);
+    const isCur = nowId() === s.id, on = liked.includes(s.id);
     return `<div class="row${isCur ? ' current' : ''}" data-id="${esc(s.id)}" style="--i:${Math.min(i, 14)}">
       <button type="button" class="rowmain">${EQ}<span class="tx"><span class="t">${esc(s.title)}</span><span class="s">${esc(s.artist)}</span></span><span class="d">${s.duration ? formatTime(s.duration) : ''}</span></button>
       <button type="button" data-act="like" aria-pressed="${on}" aria-label="Like">${on ? ICON.heartOn : ICON.heart}</button>
       <button type="button" data-act="more" aria-label="More">···</button></div>`;
   }
   const hint = t => `<p class="hint">${esc(t)}</p>`;
+  const sec = t => `<h3 class="sec">${t}</h3>`;
   const crumb = (back, name) => `<div class="crumb"><button type="button" data-back>&lt; ${back}</button><span class="name">${esc(name)}</span></div>`;
   const group = (key, name, n, i) => `<button type="button" class="group" data-group="${esc(key)}" style="--i:${Math.min(i, 14)}"><span>${esc(name)}</span><span class="n">${n}</span></button>`;
 
@@ -50,12 +63,14 @@ export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => 
   }
   function chips(sp, q) {
     const chip = (tab, label, extra = '') => `<button type="button" data-tab="${esc(tab)}"${extra} aria-current="${(sp || !q) && ui.tab === tab}">${label}</button>`;
-    tabs.innerHTML = chip('songs', 'ALL') + (spotifyOn() ? chip('spotify', 'SPOTIFY', ' id="spTab"') : '') + chip('liked', 'LIKED') + chip('artists', 'ARTISTS')
+    // Spotify comes first when it is connected; without it the own songs do, as before.
+    tabs.innerHTML = (spotifyOn() ? chip('spotify', 'SPOTIFY', ' id="spTab"') + chip('liked', 'LIKED') + chip('songs', ownName()) : chip('songs', ownName()) + chip('liked', 'LIKED')) + chip('artists', 'ARTISTS')
       + pls.map(p => chip('pl:' + p.id, esc(p.name))).join('') + '<button type="button" id="newPl" aria-label="New playlist">+ PLAYLIST</button>';
   }
   function render() {
-    if (ui.tab === 'spotify' && !spotifyOn()) ui.tab = 'songs';
+    settle();
     const sp = ui.tab === 'spotify', q = query(), v = sp ? [] : visibleSongs(), rows = () => v.map(rowHtml).join('');
+    const spl = ui.tab === 'liked' && !q ? spLikes() : [];                // LIKED lists the liked Spotify songs first
     chips(sp, q);
     list.hidden = sp; $('spList').hidden = !sp;
     search.placeholder = sp ? 'search Spotify' : 'search your songs';
@@ -63,16 +78,18 @@ export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => 
     if (sp) { head.hidden = true; return actions.spotifyQuery(search.value); }
     const p = playlist();
     let html;
-    if (!songs.length) html = hint('No songs yet. Tap "+ ADD SONGS" to copy music files into the app.');
+    if (spl.length) html = (v.length ? sec('FROM SPOTIFY') : '') + spl.map((t, i) => trackRow(t, i, { current: nowId() === t.id, liked: true })).join('')
+      + (v.length ? sec('MY SONGS') + v.map((s, i) => rowHtml(s, i + spl.length)).join('') : '');
+    else if (!songs.length) html = hint(ui.tab === 'liked' ? 'No liked songs yet. Tap the heart on a song.' : 'No songs yet. Tap "+ ADD SONGS" to copy music files into the app.');
     else if (q) html = v.length ? rows() : hint('Nothing matches in your songs.');
     else if (ui.tab === 'songs') html = rows();
     else if (ui.tab === 'liked') html = v.length ? rows() : hint('No liked songs yet. Tap the heart on a song.');
     else if (ui.tab === 'artists') html = ui.open ? crumb('ARTISTS', ui.open) + rows() : groupBy(songs, 'artist').map((g, i) => group(g.name, g.name, g.songs.length, i)).join('');
-    else html = (v.length ? rows() : hint(`Empty. Open ALL, tap ··· on a song, then "+ ${p ? p.name : ''}".`))
+    else html = (v.length ? rows() : hint(`Empty. Open ${ownName()}, tap ··· on a song, then "+ ${p ? p.name : ''}".`))
       + (p ? `<button type="button" class="quiet" data-delpl="${esc(p.id)}">${confirmDel ? 'TAP AGAIN TO DELETE THIS PLAYLIST' : 'DELETE THIS PLAYLIST'}</button>` : '');
     if (q && spotifyOn()) html += `<button type="button" class="group tosp" id="toSpotify"><span>Search “${esc(q)}” on Spotify</span><span class="n"></span></button>`;
-    head.hidden = !v.length;
-    headCount.textContent = count(v.length);
+    head.hidden = !v.length && !spl.length;
+    headCount.textContent = count(v.length + spl.length);
     shuffleBtn.setAttribute('aria-pressed', String(queue.state().shuffle));
     const key = ui.tab + '|' + (ui.open || '') + '|' + (q ? 'q' : '');
     list.classList.toggle('fresh', key !== ui.drawn);                  // rows glide in when a different list is opened
@@ -114,7 +131,7 @@ export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => 
     const name = (panel.querySelector('#newPlaylist').value || '').trim(); if (!name) return;
     const p = { id: db.newId(), name, songIds: ui.menuFor ? [ui.menuFor] : [] };
     await db.savePlaylist(p);
-    if (!ui.menuFor) { ui.tab = 'pl:' + p.id; ui.open = null; search.value = ''; }
+    if (!ui.menuFor) { ui.tab = 'pl:' + p.id; ui.picked = true; ui.open = null; search.value = ''; }
     ui.menuFor = null; ui.menuMode = 'main';
     await reload();
   }
@@ -155,13 +172,24 @@ export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => 
     if (e.target.closest('#newPl')) { ui.menuFor = null; ui.menuMode = 'newpl'; return render(); }
     const b = e.target.closest('button[data-tab]'); if (!b) return;
     if (b.dataset.tab !== 'spotify' || ui.tab === 'spotify') search.value = '';
-    ui.tab = b.dataset.tab; ui.open = null; confirmDel = false; render();
+    if (b.dataset.tab === 'spotify') actions.spotifyShown();
+    ui.tab = b.dataset.tab; ui.picked = true; ui.open = null; confirmDel = false; render();
     const cur = tabs.querySelector('[aria-current=true]');             // keep the chosen chip in view (scrolls the chip row only)
     if (cur) { const l = cur.offsetLeft - 16, r = cur.offsetLeft + cur.offsetWidth + 16 - tabs.clientWidth; if (tabs.scrollLeft > l) tabs.scrollLeft = Math.max(0, l); else if (tabs.scrollLeft < r) tabs.scrollLeft = r; }
   });
   search.addEventListener('input', () => render());
-  $('playAll').addEventListener('click', () => { const v = visibleSongs(); if (v.length) { actions.playList(v.map(s => s.id), false); render(); } });
-  shuffleBtn.addEventListener('click', () => { const v = visibleSongs(); if (v.length) { actions.playList(v.map(s => s.id), true); render(); } });
+  // PLAY and SHUFFLE start the songs that are shown. LIKED lists the Spotify songs first, so with internet
+  // those start (the two kinds cannot share one queue); otherwise, and everywhere else, the own songs.
+  function playShown(shuffle) {
+    const v = visibleSongs(), spFirst = ui.tab === 'liked' && !query() && spLikes().length > 0 && (!v.length || (navigator.onLine && spotifyOn()));
+    if (v.length && !spFirst) { actions.playList(v.map(s => s.id), shuffle); return render(); }
+    if (!spFirst) return;
+    const all = spLikes().slice();
+    if (shuffle) for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+    actions.spotifyPlay(all, 0);
+  }
+  $('playAll').addEventListener('click', () => playShown(false));
+  shuffleBtn.addEventListener('click', () => playShown(true));
   sheet.addEventListener('click', e => {
     if (e.target.closest('[data-close]')) return closeSheet();
     const b = e.target.closest('[data-act]'); if (b) act(panel.dataset.id || null, b.dataset.act, b);
@@ -171,14 +199,22 @@ export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => 
     if (e.key === 'Enter' && e.target.id === 'newPlaylist') { e.preventDefault(); createPlaylist(); }
   });
   list.addEventListener('click', async e => {
-    if (e.target.closest('#toSpotify')) { ui.tab = 'spotify'; return render(); }       // the same words, searched on Spotify
+    if (e.target.closest('#toSpotify')) { ui.tab = 'spotify'; ui.picked = true; return render(); }   // the same words, searched on Spotify
+    const spRow = e.target.closest('.row[data-sp]');                      // a liked Spotify song
+    if (spRow) {
+      const all = spLikes(), i = all.findIndex(t => t.id === spRow.dataset.sp);
+      if (i < 0) return;
+      if (e.target.closest('[data-act=like]')) { await spLiked.toggle(all[i]); actions.likesChanged(); return render(); }
+      if (e.target.closest('.rowmain')) { spRow.classList.add('tapped'); return actions.spotifyPlay(all, i); }
+      return;
+    }
     if (e.target.closest('[data-back]')) { ui.open = null; return render(); }
     const grp = e.target.closest('[data-group]');
     if (grp) { ui.open = grp.dataset.group; return render(); }
     const delpl = e.target.closest('[data-delpl]');
     if (delpl) {
       if (!confirmDel) { confirmDel = true; return render(); }
-      confirmDel = false; await db.deletePlaylist(delpl.dataset.delpl); ui.tab = 'songs'; return reload();
+      confirmDel = false; await db.deletePlaylist(delpl.dataset.delpl); ui.tab = 'songs'; ui.picked = true; return reload();
     }
     const holder = e.target.closest('[data-id]'); if (!holder) return;
     const id = holder.dataset.id, btn = e.target.closest('[data-act]');
@@ -192,6 +228,8 @@ export function createLibraryUi({ db, queue, player, actions, spotifyOn = () => 
 
   return {
     reload, render, songCount: () => songs.length,
+    // Show one section the next time the screen is drawn (after adding songs: the own songs).
+    openTab(tab) { ui.tab = tab; ui.picked = true; ui.open = null; search.value = ''; },
     closeSheet() { if (!sheet.hidden) closeSheet(); },
   };
 }

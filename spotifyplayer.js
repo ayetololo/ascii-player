@@ -62,10 +62,14 @@ export function createSpotifyPlayback({ spotify }) {
     poller = setInterval(async () => {
       if (mode !== 'remote' || document.hidden) return;
       try {
-        const st = await spotify.playback();
+        const asked = performance.now(), st = await spotify.playback();
         if (mode !== 'remote') return;
         if (!st || !st.item) return update(cur, false, pos, dur);
-        update(fromSdk(st.item) || cur, !!st.is_playing, (st.progress_ms || 0) / 1000, (st.item.duration_ms || 0) / 1000);
+        // The answer was on its way for a moment: add half of that. While the same song keeps playing, small
+        // differences are eased in rather than jumped to, so art that follows the beat stays steady.
+        const track = fromSdk(st.item) || cur, fresh = (st.progress_ms || 0) / 1000 + (st.is_playing ? (performance.now() - asked) / 2000 : 0);
+        const drift = fresh - livePos(), steady = playing && st.is_playing && cur && track && track.id === cur.id && Math.abs(drift) < 0.6;
+        update(track, !!st.is_playing, steady ? livePos() + drift * 0.35 : fresh, (st.item.duration_ms || 0) / 1000);
       } catch { /* a missed check is fine */ }
     }, 2500);
   }

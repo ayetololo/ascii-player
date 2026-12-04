@@ -11,6 +11,7 @@ import { lyricsFor } from './lyrics.js';
 import { exportBackup, importBackup } from './backup.js';
 import { sortSongs, splitArtistTitleText, sameSong } from './meta.js';
 import { envFromAnalysis } from './spanalysis.js';
+import { findBeats, beatLevels } from './beats.js';
 import { createEngine } from './visuals-engine.js';
 import rose from './visuals-rose.js';
 import signal from './visuals-signal.js';
@@ -21,13 +22,14 @@ import flame from './visuals-flame.js';
 import heart from './visuals-heart.js';
 import rain from './visuals-rain.js';
 import voidMode from './visuals-void.js';
-import cover from './visuals-cover.js';
+import cover, { COVER_SHARE } from './visuals-cover.js';
 import { createArtUi } from './ui-art.js';
 import { createLibraryUi } from './ui-library.js';
 import { createLyricsView } from './ui-lyricsview.js';
 import { createSpotify } from './spotify.js';
 import { createSpotifyPlayback } from './spotifyplayer.js';
 import { createSpotifyView } from './ui-spotifyview.js';
+import { createTrackList } from './splists.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -76,13 +78,21 @@ $('note').onclick = () => { $('note').hidden = true; };
 spotifyPlay.on('note', note);
 
 // ----- likes -----
-async function paintLike(pop = false) { const s = deck.state().song; art.setLiked(!!s && (await db.kvGet('liked', [])).includes(s.id), pop); }
+// Own songs: a list of song ids (kv 'liked'). Spotify songs: the tracks themselves, kept on this device only
+// (kv 'spLiked', newest first). The Spotify songs played lately are kept the same way (kv 'spRecent', 30 at most).
+const spKv = { get: db.kvGet, set: db.kvSet };
+const spLiked = createTrackList({ kv: spKv, key: 'spLiked', max: 2000 }), spRecent = createTrackList({ kv: spKv, key: 'spRecent', max: 30 });
+const nowId = () => { const s = deck.state().song; return s ? s.id : null; };
+async function paintLike(pop = false) { const s = deck.state().song; art.setLiked(!!s && (s.spotify ? spLiked.has(s.id) : (await db.kvGet('liked', [])).includes(s.id)), pop); }
 async function toggleLike() {
-  const s = deck.state().song; if (!s || s.spotify) return;
-  const liked = await db.kvGet('liked', []);
-  await db.kvSet('liked', liked.includes(s.id) ? liked.filter(x => x !== s.id) : [...liked, s.id]);
+  const s = deck.state().song; if (!s) return;
+  if (s.spotify) await spLiked.toggle(s);
+  else {
+    const liked = await db.kvGet('liked', []);
+    await db.kvSet('liked', liked.includes(s.id) ? liked.filter(x => x !== s.id) : [...liked, s.id]);
+  }
   await paintLike(true);
-  if (!lib.hidden) await library.reload();
+  if (!lib.hidden) await (s.spotify ? library.render() : library.reload());
 }
 const art = createArtUi({ engine, player: deck, onMode: m => { db.kvSet('mode', m); paintCover(); }, onLike: toggleLike });
 
@@ -103,8 +113,10 @@ const lyricsView = createLyricsView({ player: deck, load: loadLyrics });
 function playSongs(ids, index = 0) { levels?.ensure(); player.prime(); return player.playIds(ids, index); }
 app.playSongs = playSongs;
 const library = createLibraryUi({
-  db, queue, player, spotifyOn: () => spotify.connected(),
+  db, queue, player, spotifyOn: () => spotify.connected(), spLiked, currentId: nowId,
   actions: {
+    spotifyShown: () => spotifyView.shown(),
+    spotifyPlay: (tracks, index) => playSpotify(tracks, index),
     play: playSongs,
     playList(ids, shuffle) {
       queue.setShuffle(shuffle); db.kvSet('shuffle', shuffle);
@@ -171,22 +183,29 @@ $('copyLink').onclick = async () => {
 };
 
 // ----- spotify -----
+// Every Spotify list (search results, an album, RECENT, liked songs) starts playing through here.
+async function playSpotify(tracks, index) {
+  if (!spotify.connected()) return note('Connect Spotify under SETTINGS to play this song.');
+  if (navigator.onLine === false) return note('No internet. Spotify only works online.');
+  spotifyPlay.activate();                                         // inside the tap, so a phone allows the sound
+  deck.useSpotify();
+  // a very long list is handed to Spotify from the tapped song on, 100 songs at most
+  const long = tracks.length > 100, list = long ? tracks.slice(index, index + 100) : tracks.slice();
+  try { await spotifyPlay.playTracks(list, long ? 0 : index); }
+  catch (e) { note(e.reason === 'PREMIUM_REQUIRED' ? 'Spotify only lets Premium accounts play from other apps.' : 'Spotify: ' + e.message); }
+}
 const spotifyView = createSpotifyView({
-  spotify, box: $('spList'), currentId: () => { const s = deck.state().song; return s ? s.id : null; },
-  async onPlay(tracks, index) {
-    spotifyPlay.activate();                                       // inside the tap, so a phone allows the sound
-    deck.useSpotify();
-    try { await spotifyPlay.playTracks(tracks, index); }
-    catch (e) { note(e.reason === 'PREMIUM_REQUIRED' ? 'Spotify only lets Premium accounts play from other apps.' : 'Spotify: ' + e.message); }
-  },
+  spotify, box: $('spList'), currentId: nowId, likes: spLiked, recent: spRecent, onPlay: playSpotify, onLike: () => paintLike(), note,
 });
-deck.on('track', () => { if (!lib.hidden && !$('spList').hidden) spotifyView.render(); });
+deck.on('track', () => { if (lib.hidden) return; if (!$('spList').hidden) spotifyView.render(); else library.render(); });
+// Spotify songs played from this app are remembered for the RECENT list.
+deck.on('track', song => { if (song && song.spotify) spRecent.add(song).catch(e => console.warn(e)); });
 function paintSpotify() {
   const on = spotify.connected(), st = $('spStatus');
   $('spConnect').textContent = on ? 'DISCONNECT' : 'CONNECT';
   $('spClientId').hidden = on;
   if (!on) $('spClientId').value = spotify.clientId();
-  st.textContent = on ? 'Connected' + (spotify.userName() ? ' as ' + spotify.userName() : '') + '. Search under LIBRARY → SPOTIFY.' : 'Not connected. Online only, needs Premium.';
+  st.textContent = on ? 'Connected' + (spotify.userName() ? ' as ' + spotify.userName() : '') + '. Open LIBRARY to search it.' : 'Not connected. Online only, needs Premium.';
   st.classList.toggle('ok', on);
   if (on) spotifyPlay.warm();
   library.render(); paintArtNote();
@@ -204,6 +223,7 @@ $('spConnect').onclick = async () => {
 // Spotify sends the person back here with a one-time code in the address.
 async function finishSpotifyLogin() {
   await spotify.init();
+  await Promise.all([spLiked.load(), spRecent.load()]);
   const query = new URLSearchParams(location.search);
   if (query.has('code') || query.has('error')) {
     history.replaceState(null, '', location.pathname);
@@ -239,7 +259,7 @@ deck.on('track', async song => {
   paintCover();
   const blob = song && song.hasCover ? await db.getCover(song.id) : null;
   if (id !== shownId) return;
-  engine.setCover(blob);
+  if (song && song.spotify) loadSpotifyCover(song); else engine.setCover(blob);
   // the small picture next to the title
   const thumb = $('npCover');
   if (thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; }
@@ -247,12 +267,28 @@ deck.on('track', async song => {
   thumb.hidden = !src;
   if (src) thumb.src = src; else thumb.removeAttribute('src');
 });
-// Spotify covers are shown as the real picture, untouched (Spotify's rules), and lead to the song on Spotify.
-// In COVER mode the picture sits in the middle and the characters glow around it.
-let thumbUrl = null;
-const COVER_SHARE = 0.6, bigCover = $('bigCover');
+// COVER mode shows a Spotify cover as characters (a setting; the picture is read from Spotify's picture server)
+// or as the real picture laid over the middle of the art. Either way the song links to Spotify.
+let thumbUrl = null, asciiCovers = true, asciiCoverId = null, coverBusyId = null;   // asciiCoverId: the song whose cover is ready as characters
+const bigCover = $('bigCover');
+async function loadSpotifyCover(song) {
+  asciiCoverId = null; coverBusyId = asciiCovers && song.cover ? song.id : null;
+  let blob = null;
+  if (asciiCovers && song.cover) { try { const r = await fetch(song.cover); if (r.ok) blob = await r.blob(); } catch { /* offline, or the picture may not be read: the real picture is shown */ } }
+  if (song.id !== shownId) return;
+  if (await engine.setCover(blob) && song.id === shownId) asciiCoverId = song.id;
+  if (coverBusyId === song.id) coverBusyId = null;
+  paintCover();
+}
+app.coverAs = () => (asciiCoverId ? 'ascii' : 'picture');
+function paintCoverSetting() { $('coverBtn').textContent = asciiCovers ? 'ASCII' : 'PICTURE'; $('coverBtn').setAttribute('aria-pressed', String(asciiCovers)); }
+$('coverBtn').onclick = async () => {
+  asciiCovers = !asciiCovers; await db.kvSet('coverAscii', asciiCovers); paintCoverSetting();
+  const s = deck.state().song;
+  if (s && s.spotify) loadSpotifyCover(s);
+};
 function paintCover() {
-  const s = deck.state().song, on = !!(s && s.spotify && s.cover) && engine.mode() === 'cover';
+  const s = deck.state().song, on = !!(s && s.spotify && s.cover) && engine.mode() === 'cover' && asciiCoverId !== s.id && coverBusyId !== s.id;
   bigCover.hidden = !on;
   engine.setFrame(on ? COVER_SHARE : 0);
   if (!on) return;
@@ -267,15 +303,16 @@ window.addEventListener('resize', paintCover);
 
 // ----- the visuals follow the real music -----
 // Each song is measured once (a table of loudness per pitch range over time) and the table is kept.
-let env = null, envJob = 0, measure = true;
+let env = null, beat = null, envJob = 0, measure = true;
 const lvOut = new Float32Array(24);
 // Spotify gives this app no access to its sound. For a Spotify song the art uses, in this order: the
 // microphone (if switched on, computers only), the measurement of the same song among your own files,
-// Spotify's own measurement (only if Spotify allows this app to have it), or else a music-like pattern.
+// Spotify's own measurement (only if Spotify allows this app to have it), the song's real beat times from
+// an open music database (js/beats.js), or else a music-like pattern.
 engine.setLevels(app.visualLevels = () => {
   const st = deck.state();
   if (!st.playing || !st.song) return null;
-  if (deck.source() === 'spotify') return (mic.on() && mic.get()) || (env ? levelsAt(env, st.pos, lvOut) : synthLevels(st.song.id, st.pos, lvOut));
+  if (deck.source() === 'spotify') return (mic.on() && mic.get()) || (env ? levelsAt(env, st.pos, lvOut) : beat ? beatLevels(beat, st.song.id, st.pos, lvOut) : synthLevels(st.song.id, st.pos, lvOut));
   if (env) return levelsAt(env, st.pos, lvOut);
   return (levels && levels.get()) || synthLevels(st.song.id, st.pos, lvOut);
 });
@@ -294,21 +331,42 @@ async function prepareSpotifyEnvelope(song) {
         if (my === envJob && made) { env = made; app.artSource = 'spotify data'; return paintArtNote(); }
       } catch (e) { if (e.status === 403 || e.status === 401) spotifyData = 'no'; }
     }
-    if (my === envJob) { app.artSource = 'pattern'; paintArtNote(); }
+    const found = info => { if (info && my === envJob) { beat = info; app.artSource = 'real beat'; paintArtNote(); } return !!info; };
+    const info = await beatsFor(song).catch(() => undefined);
+    if (my !== envJob || found(info)) return;
+    app.artSource = 'pattern'; paintArtNote();
+    // no answer (the database was busy, or the connection dropped): once more a little later
+    if (info === undefined) setTimeout(() => { if (my === envJob) beatsFor(song).then(found).catch(() => {}); }, 8000);
   } catch (e) { console.warn(e); }
+}
+// The real beat times of a Spotify song, looked up once and kept (also when nothing was found).
+async function beatsFor(song) {
+  const kept = await db.kvGet('spBeats', {});
+  if (song.id in kept) return kept[song.id] || null;
+  if (!navigator.onLine) return null;
+  const isrc = song.isrc || (spotify.track ? ((await spotify.track(song.id.replace(/^sp:/, '')).catch(() => null)) || {}).isrc : '') || '';
+  const info = await findBeats({ title: song.title, artist: song.artist, duration: song.duration || deck.state().dur || 0, isrc });
+  const all = await db.kvGet('spBeats', {}), ids = Object.keys(all);
+  for (const old of ids.slice(0, Math.max(0, ids.length - 119))) delete all[old];      // keep the last 120 songs
+  all[song.id] = info || 0;
+  await db.kvSet('spBeats', all);
+  return info;
 }
 function paintArtNote() {
   const el = $('spArtNote'), on = spotify.connected();
   el.hidden = !on;
   if (!on) return;
+  const now = deck.source() === 'spotify' && deck.state().song ? app.artSource : '';
   el.textContent = mic.on() ? 'Art for Spotify songs: follows the real sound through the microphone.'
-    : spotifyData === 'yes' ? 'Art for Spotify songs: follows the real music (Spotify shares its sound data with your app).'
-    : spotifyData === 'no' ? 'Art for Spotify songs: a music-like pattern. Spotify refuses to give newer apps the sound data. A song you also have as your own file uses the real measurement.'
-    : 'Art for Spotify songs: uses the real music when Spotify allows it, otherwise a music-like pattern.';
+    : now === 'own file' ? 'Art for this song: follows the real sound, measured from your own copy of it.'
+    : now === 'spotify data' ? 'Art for this song: follows the real music (Spotify shares its sound data with your app).'
+    : now === 'real beat' ? 'Art for this song: moves on the song\'s real beat, found in the open music database (acousticbrainz.org).'
+    : now === 'pattern' ? 'Art for this song: a music-like pattern. Its real beat is not in the open music database (that has many songs from before 2022, not all).'
+    : 'Art for Spotify songs: moves on the real beat when the song is in the open music database (musicbrainz.org and acousticbrainz.org are sent its title and artist). A song you also have as your own file follows its real sound. Otherwise: a music-like pattern.';
 }
 async function prepareEnvelope(song) {
   const my = ++envJob;
-  env = null;
+  env = null; beat = null;
   if (!song) return;
   try {
     const saved = await db.getEnv(song.id);
@@ -356,6 +414,7 @@ let importing = false, reportTimer = 0;
 async function runImport(files) {
   if (!files.length) return;
   importing = true;
+  library.openTab('songs');                                     // the new songs appear under the own songs
   await showLibrary(true);
   clearTimeout(reportTimer);
   report.hidden = false; report.textContent = 'Reading files…';
@@ -390,8 +449,8 @@ if (!isIOS() && 'webkitdirectory' in HTMLInputElement.prototype) { $('folderRow'
 const backupReport = $('backupReport');
 const say = html => { backupReport.hidden = false; backupReport.innerHTML = html; };
 $('exportBackup').onclick = async () => {
-  const [songs, playlists, liked] = await Promise.all([db.allSongs(), db.playlists(), db.kvGet('liked', [])]);
-  const file = new File([exportBackup({ songs, playlists, liked })], 'ascii-player-backup.json', { type: 'application/json' });
+  const [songs, playlists, liked] = await Promise.all([db.allSongs(), db.playlists(), db.kvGet('liked', []), spLiked.load()]);
+  const file = new File([exportBackup({ songs, playlists, liked, spLiked: spLiked.all() })], 'ascii-player-backup.json', { type: 'application/json' });
   if (isIOS() && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
     catch (err) { if (err && err.name === 'AbortError') return; /* otherwise fall back to a normal download */ }
@@ -415,8 +474,10 @@ $('backupPick').addEventListener('change', async e => {
     }
     const liked = [...new Set([...(await db.kvGet('liked', [])), ...r.liked])];
     await db.kvSet('liked', liked);
+    await spLiked.merge(r.spLiked);                             // liked Spotify songs: the ones not here yet are added
+    paintLike();
     const pl = n => `${n} playlist${n === 1 ? '' : 's'}`, sg = n => `${n} song${n === 1 ? '' : 's'}`;
-    say(`Imported <b>${pl(r.playlists.length)}</b>, <b>${r.liked.length} liked</b>.` + (r.missing ? ` ${sg(r.missing)} in the backup ${r.missing === 1 ? 'is' : 'are'} not on this device and ${r.missing === 1 ? 'was' : 'were'} skipped.` : ''));
+    say(`Imported <b>${pl(r.playlists.length)}</b>, <b>${r.liked.length} liked</b>${r.spLiked.length ? `, <b>${r.spLiked.length} liked Spotify song${r.spLiked.length === 1 ? '' : 's'}</b>` : ''}.` + (r.missing ? ` ${sg(r.missing)} in the backup ${r.missing === 1 ? 'is' : 'are'} not on this device and ${r.missing === 1 ? 'was' : 'were'} skipped.` : ''));
     await library.reload();
   } catch (err) {
     say(`<span class="bad">${esc(err.message === 'Not an ASCII Player backup' ? err.message : 'That file could not be read.')}</span>`);
@@ -432,6 +493,7 @@ $('backupPick').addEventListener('change', async e => {
     queue.setRepeat(await db.kvGet('repeat', 'off'));
     $('lyricsOnline').checked = await db.kvGet('lyricsOnline', true);
     paintDetail(await db.kvGet('detail', 'full'));
+    asciiCovers = await db.kvGet('coverAscii', true); paintCoverSetting();
     if (mic.supported() && await db.kvGet('micArt', false)) setMic(true, true);
     paintRepeat();
     measure = (await db.kvGet('measuring', 0)) < 2;

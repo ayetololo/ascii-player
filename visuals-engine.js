@@ -42,9 +42,9 @@ export function createEngine(canvas, modeList) {
   };
   let levels = null, mode = modes.keys().next().value, t = reduced ? 9 : 0, target = 1, last = 0, running = false, raf = 0;
   let atlas = null, cwp = 0, chp = 0, ox = 0, cost = 0, frameNo = 0;
-  // Keeping it smooth on slower devices: `scale` makes the characters bigger (fewer to draw). It starts at the
-  // chosen detail and grows by itself when a scene stays too heavy; `light` also halves the frame rate.
-  let base = 1, scale = 1, light = false, heavyFor = 0;
+  // Keeping it smooth on slower devices: frames are skipped, the characters never get bigger.
+  // `light` (a setting) draws at most every second frame.
+  let light = false;
 
   function buildAtlas() {
     atlas = document.createElement('canvas');
@@ -65,7 +65,7 @@ export function createEngine(canvas, modeList) {
     if (!r.width || !r.height) return;
     g.W = r.width; g.H = r.height;
     canvas.width = Math.round(g.W * dpr); canvas.height = Math.round(g.H * dpr);
-    const w = Math.max(5, Math.round(Math.max(3.2, Math.min(5, g.W / 240)) * dpr * scale)), h = Math.round(w * 1.85);
+    const w = Math.max(5, Math.round(Math.max(3.2, Math.min(5, g.W / 240)) * dpr)), h = Math.round(w * 1.85);
     if (w !== cwp || h !== chp || !atlas) { cwp = w; chp = h; buildAtlas(); }
     g.cw = cwp / dpr; g.ch = chp / dpr;
     g.cols = Math.floor(canvas.width / cwp); g.rows = Math.floor(canvas.height / chp);
@@ -112,8 +112,6 @@ export function createEngine(canvas, modeList) {
     const every = cost > 22 ? 3 : cost > 9 || light ? 2 : 1;   // a heavy scene on a slow device: draw every 2nd or 3rd frame
     if (++frameNo % every === 0) {
       const a = performance.now(); draw(); cost += (performance.now() - a - cost) * 0.1;
-      heavyFor = cost > 13 ? heavyFor + 1 : Math.max(0, heavyFor - 2);
-      if (heavyFor > 40 && scale < base * 1.75) { scale *= 1.2; heavyFor = 0; cost *= 0.7; resize(); }   // still heavy: fewer, bigger characters
     }
     if (!reduced) raf = requestAnimationFrame(frame);
   }
@@ -126,23 +124,29 @@ export function createEngine(canvas, modeList) {
     modes: () => [...modes.keys()],
     label: name => ((modes.get(name) || {}).label || name).toUpperCase(),
     mode: () => mode,
-    setMode(name) { if (modes.has(name)) { mode = name; heavyFor = 0; if (scale !== base) { scale = base; resize(); } if (!reduced) t = 0; if (reduced && running) draw(); } },
-    // 'full' or 'light' (bigger characters and half the frame rate: easier on battery and older devices)
-    setDetail(kind) { light = kind === 'light'; base = scale = light ? 1.3 : 1; heavyFor = 0; resize(); },
-    detail: () => ({ light, scale }),
+    setMode(name) { if (modes.has(name)) { mode = name; if (!reduced) t = 0; if (reduced && running) draw(); } },
+    // 'full' or 'light' (half the frame rate: easier on battery and older devices; same characters)
+    setDetail(kind) { light = kind === 'light'; },
+    detail: () => ({ light, cols: g.cols }),
     setEnergy(v) { target = v; },
     setLevels(fn) { levels = fn; },
     // A real picture is shown in the middle (its side as a share of the smaller screen side): modes draw around it.
     setFrame(share) { ctx.frame = share || 0; },
     async setCover(blob) {
       ctx.cover = null;
-      if (!blob) return;
+      if (!blob) return false;
       try {
         const bmp = await createImageBitmap(blob), n = 160, off = document.createElement('canvas');
         off.width = off.height = n;
         off.getContext('2d').drawImage(bmp, 0, 0, n, n);
-        ctx.cover = { n, data: off.getContext('2d').getImageData(0, 0, n, n).data };
+        const data = off.getContext('2d').getImageData(0, 0, n, n).data, hist = new Uint32Array(256);
+        for (let k = 0; k < data.length; k += 4) hist[(0.3 * data[k] + 0.59 * data[k + 1] + 0.11 * data[k + 2]) | 0]++;
+        // dark or flat pictures are stretched to the full range of characters: from the darkest 4% to the brightest 2%
+        const at = share => { let sum = 0, i = 0; for (; i < 255 && sum + hist[i] < n * n * share; i++) sum += hist[i]; return i / 255; };
+        const lo = at(0.04), hi = Math.max(lo + 0.2, at(0.98));
+        ctx.cover = { n, data, lo, span: hi - lo };
       } catch { ctx.cover = null; }
+      return !!ctx.cover;
     },
     start() { running = true; resize(); kick(); },
     stop() { running = false; cancelAnimationFrame(raf); raf = 0; },

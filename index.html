@@ -37,7 +37,7 @@
     </section>
     <section id="library" hidden aria-label="Library">
       <div class="bar">
-        <button type="button" id="closeLibrary">&lt; BACK</button>
+        <button type="button" id="closeLibrary">CLOSE</button>
         <span class="adds">
           <button type="button" id="addSongs">+ ADD SONGS</button>
           <button type="button" id="openSettings">SETTINGS</button>
@@ -107,8 +107,12 @@
         <button type="button" id="repeatBtn">REPEAT OFF</button>
       </div>
       <div class="set">
-        <span>Art detail<small id="detailNote">FULL is sharpest. LIGHT is easier on battery and older devices.</small></span>
+        <span>Art detail<small id="detailNote">LIGHT draws fewer pictures per second: easier on battery. The characters stay the same size.</small></span>
         <button type="button" id="detailBtn">FULL</button>
+      </div>
+      <div class="set">
+        <span>Spotify covers<small>ASCII turns the cover into characters. PICTURE shows it as it is.</small></span>
+        <button type="button" id="coverBtn">ASCII</button>
       </div>
       <div class="set" id="micRow" hidden>
         <span>Art listens to Spotify songs<small>Uses the microphone so the art follows the real sound from your speakers. Nothing is recorded or sent.</small></span>

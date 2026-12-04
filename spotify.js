@@ -17,7 +17,16 @@ export const toTrack = (t, album, images) => t && t.uri ? {
   id: 'sp:' + (t.id || t.uri), uri: t.uri, title: t.name || 'Untitled', artist: names(t.artists) || 'Unknown artist',
   album: (t.album && t.album.name) || album || '', duration: (t.duration_ms || 0) / 1000,
   url: (t.external_urls && t.external_urls.spotify) || '', spotify: true, ...covers((t.album && t.album.images) || images),
+  isrc: (t.external_ids && t.external_ids.isrc) || '',
 } : null;
+// An album as the lists show it. `year` is the release year, when Spotify gives one.
+// `lead` is the first artist (id and name), so the screen can lead on to that artist's page.
+const toAlbum = a => {
+  const first = (a.artists || []).find(x => x && x.id && x.name);
+  return { id: a.id, name: a.name || '', artist: names(a.artists), lead: first ? { id: first.id, name: first.name } : null, year: String(a.release_date || '').slice(0, 4), ...covers(a.images) };
+};
+// Spotify hands newer apps at most 10 results per request; the screens ask for further pages.
+export const PAGE = 10;
 
 export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a), now = () => Date.now() }) {
   let s = {};                                             // { clientId, access, refresh, expires, name }
@@ -54,6 +63,8 @@ export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a)
     return data;
   }
   const items = page => ((page && page.items) || []).filter(Boolean);
+  // Another page is worth asking for only if Spotify says so and this one came back full.
+  const more = page => !!(page && page.next && (page.items || []).length >= PAGE);
 
   return {
     init: load,
@@ -84,16 +95,43 @@ export function createSpotify({ kv, redirectUri, fetchFn = (...a) => fetch(...a)
     async whoAmI() { const me = await api('GET', '/me'); s.name = (me && (me.display_name || me.id)) || ''; s.premium = !!me && me.product === 'premium'; await save(); return { name: s.name, premium: s.premium }; },
     async disconnect() { await load(); s = { clientId: s.clientId }; await save(); },
 
-    async search(q) {
-      const r = await api('GET', '/search?' + new URLSearchParams({ q, type: 'track,artist,album', limit: '10' }));
+    // Songs, artists and albums for some words. `type` and `offset` fetch a further page of one kind
+    // (offset 10, 20, …). `more` says, per kind, whether Spotify has another page after this one.
+    async search(q, { type = 'track,artist,album', offset = 0 } = {}) {
+      const r = await api('GET', '/search?' + new URLSearchParams({ q, type, limit: String(PAGE), ...(offset ? { offset: String(offset) } : {}) }));
       return {
         tracks: items(r && r.tracks).map(t => toTrack(t)).filter(Boolean),
-        artists: items(r && r.artists).map(a => ({ id: a.id, name: a.name })),
-        albums: items(r && r.albums).map(a => ({ id: a.id, name: a.name, artist: names(a.artists), ...covers(a.images) })),
+        artists: items(r && r.artists).map(a => ({ id: a.id, name: a.name, ...covers(a.images) })),
+        albums: items(r && r.albums).map(toAlbum),
+        more: { tracks: more(r && r.tracks), artists: more(r && r.artists), albums: more(r && r.albums) },
       };
     },
-    async albumTracks(id) { const a = await api('GET', '/albums/' + encodeURIComponent(id)); return items(a && a.tracks).map(t => toTrack(t, a.name, a.images)).filter(Boolean); },
-    async artistAlbums(id) { const r = await api('GET', `/artists/${encodeURIComponent(id)}/albums?` + new URLSearchParams({ include_groups: 'album,single', limit: '10' })); return items(r).map(a => ({ id: a.id, name: a.name, artist: names(a.artists), ...covers(a.images) })); },
+    // An artist's songs. Spotify no longer gives newer apps an artist's "top tracks", so this searches by
+    // the artist's name and keeps the tracks that really list this artist.
+    async artistTracks(id, name, offset = 0) {
+      const r = await api('GET', '/search?' + new URLSearchParams({ q: `artist:"${String(name).replace(/"/g, '')}"`, type: 'track', limit: String(PAGE), ...(offset ? { offset: String(offset) } : {}) }));
+      const page = r && r.tracks;
+      return { tracks: items(page).filter(t => (t.artists || []).some(a => a && a.id === id)).map(t => toTrack(t)).filter(Boolean), more: more(page) };
+    },
+    async artistAlbums(id, offset = 0) {
+      const r = await api('GET', `/artists/${encodeURIComponent(id)}/albums?` + new URLSearchParams({ include_groups: 'album,single', limit: String(PAGE), ...(offset ? { offset: String(offset) } : {}) }));
+      return { albums: items(r).map(toAlbum), more: more(r) };
+    },
+    // One album with all of its tracks. Long albums come in several pages; they are fetched one after another.
+    async album(id) {
+      const a = (await api('GET', '/albums/' + encodeURIComponent(id))) || { id };
+      const first = a.tracks || {}, raw = [...((first.items) || [])], step = Math.min(50, Math.max(1, first.limit || raw.length || 50));
+      let next = first.next;
+      for (let guard = 0; next && raw.length && raw.length < (first.total || Infinity) && guard < 20; guard++) {
+        const r = await api('GET', `/albums/${encodeURIComponent(id)}/tracks?` + new URLSearchParams({ limit: String(step), offset: String(raw.length) }));
+        raw.push(...((r && r.items) || []));
+        next = r && r.next && r.items && r.items.length;
+      }
+      return { ...toAlbum(a), tracks: raw.filter(Boolean).map(t => toTrack(t, a.name, a.images)).filter(Boolean) };
+    },
+    track: async id => toTrack(await api('GET', '/tracks/' + encodeURIComponent(id))),
+    // An artist's name and picture.
+    async artist(id) { const a = await api('GET', '/artists/' + encodeURIComponent(id)); return a && a.id ? { id: a.id, name: a.name || '', ...covers(a.images) } : null; },
 
     async devices() { const r = await api('GET', '/me/player/devices'); return (r && r.devices) || []; },
     play: (deviceId, uris, position = 0) => api('PUT', '/me/player/play?device_id=' + encodeURIComponent(deviceId), uris ? { uris, offset: { position } } : undefined),
