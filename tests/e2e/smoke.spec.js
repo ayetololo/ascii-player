@@ -28,6 +28,8 @@ async function fresh({ lrclib = 'abort', viewport = { width: 1100, height: 720 }
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
   const calls = [];
+  // the open music databases (real beat times for Spotify songs): unknown songs unless a test says otherwise
+  await context.route(/^https:\/\/(musicbrainz|acousticbrainz)\.org\//, route => route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{}' }));
   await context.route('https://lrclib.net/**', route => {
     calls.push(route.request().url());
     if (lrclib === 'abort') return route.abort();
@@ -364,12 +366,12 @@ const sections = {
     assert.ok(calls.some(u => /artist_name=Neon\+Fox/.test(u)), 'looked up with the artist from the file name');
     await page.waitForFunction(id => window.__app.db.getEnv(id).then(e => e && e.bands === 24 && e.data.length > 24 * 20), fox.id, { timeout: 10000 });
     // search finds across everything, whatever section is open
-    // art detail: LIGHT draws fewer, bigger characters, and the choice is kept
+    // art detail: LIGHT draws fewer frames but never bigger characters, and the choice is kept
     await page.click('#openSettings');
-    const colsFull = await page.evaluate(() => window.__app.engine.detail().scale);
+    const colsFull = await page.evaluate(() => window.__app.engine.detail().cols);
     await page.click('#detailBtn');
     await page.waitForFunction(() => document.getElementById('detailBtn').textContent === 'LIGHT');
-    assert.ok(await page.evaluate(s => { const d = window.__app.engine.detail(); return d.light && d.scale > s; }, colsFull));
+    assert.ok(await page.evaluate(s => { const d = window.__app.engine.detail(); return d.light && d.cols === s; }, colsFull));
     await page.waitForFunction(() => window.__app.db.kvGet('detail').then(v => v === 'light'));
     assert.ok(await page.locator('#micRow').isVisible(), 'a computer can let the art listen');
     await page.click('#closeSettings');
@@ -402,23 +404,41 @@ const sections = {
       pause() { this.paused = true; this.push(); return Promise.resolve(); }
       nextTrack() { window.__nexted = true; return Promise.resolve(); } previousTrack() { return Promise.resolve(); } seek() { return Promise.resolve(); }
     } }; window.onSpotifyWebPlaybackSDKReady();`;
+    // a bigger catalogue for browsing: 23 songs for the word "song", an artist with 12 albums, an album of 3 tracks
+    const img = n => [{ url: `https://i.scdn.co/image/big-${n}`, height: 640 }, { url: `https://i.scdn.co/image/small-${n}`, height: 64 }];
+    const FOX = { id: 'a1', name: 'Neon Fox' };
+    const MANY = Array.from({ length: 23 }, (_, i) => ({ id: 'm' + (i + 1), uri: 'spotify:track:m' + (i + 1), name: 'Song ' + (i + 1), duration_ms: 60000 + i * 1000, artists: [i % 2 ? { id: 'a2', name: 'Mira Vale' } : FOX], album: { name: 'Harbor', images: img('m') }, external_ids: { isrc: 'ISRC' + (i + 1) }, external_urls: { spotify: 'https://open.spotify.com/track/m' + (i + 1) } }));
+    const BY_FOX = TRACKS.map(t => ({ ...t, artists: [FOX], external_ids: { isrc: 'ISRC-' + t.id } }));
+    const ALBUMS = Array.from({ length: 12 }, (_, i) => ({ id: 'b' + (i + 1), name: i ? 'Album ' + (i + 1) : 'Harbor', album_type: i > 8 ? 'single' : 'album', release_date: `${2021 - i}-03-05`, artists: [FOX], images: img('b' + (i + 1)) }));
+    const ALBUM_TRACKS = [...BY_FOX, { id: 't3', uri: 'spotify:track:t3', name: 'Low Tide', duration_ms: 150000, artists: [FOX] }].map(({ album, ...t }) => t);
+    const pageOf = (all, u) => { const o = Number(u.searchParams.get('offset') || 0), l = Number(u.searchParams.get('limit') || 20); return { items: all.slice(o, o + l), total: all.length, limit: l, offset: o, next: o + l < all.length ? 'https://api.spotify.com/v1/next-page' : null }; };
     async function world({ sdk, analysis = false }) {
       const f = await fresh();
-      const seen = { play: [], token: [], paused: 0 };
+      const seen = { play: [], token: [], paused: 0, api: [] };
       await f.context.route('https://accounts.spotify.com/authorize**', route => {
         const u = new URL(route.request().url());
         seen.authorize = u;
         return route.fulfill({ status: 302, headers: { location: `${server.url}?code=THECODE&state=${encodeURIComponent(u.searchParams.get('state'))}` } });
       });
       await f.context.route('https://accounts.spotify.com/api/token', route => { seen.token.push(route.request().postData()); return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ access_token: 'A1', refresh_token: 'R1', expires_in: 3600 }) }); });
-      await f.context.route('https://i.scdn.co/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL }));
+      await f.context.route('https://i.scdn.co/**', route => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'image/png', body: PIXEL }));
       await f.context.route('https://sdk.scdn.co/**', route => (sdk ? route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_SDK }) : route.abort()));
       await f.context.route('https://api.spotify.com/**', route => {
         const req = route.request(), u = new URL(req.url()), json = (body, status = 200) => route.fulfill({ status, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
         if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
         if (u.pathname === '/v1/me') return json({ display_name: 'Tester', product: 'premium' });
-        if (u.pathname === '/v1/search') return json({ tracks: { items: TRACKS }, artists: { items: [{ id: 'a1', name: 'Neon Fox' }] }, albums: { items: [{ id: 'b1', name: 'Harbor', artists: [{ name: 'Neon Fox' }] }] } });
-        if (u.pathname === '/v1/albums/b1') return json({ name: 'Harbor', tracks: { items: TRACKS.map(({ album, ...t }) => t) } });
+        if (req.method() === 'GET') seen.api.push(u.pathname + u.search);
+        if (u.pathname === '/v1/search') {
+          const q = u.searchParams.get('q'), types = u.searchParams.get('type').split(','), out = {};
+          if (types.includes('track')) out.tracks = pageOf(/^artist:"Neon Fox"$/.test(q) ? [...BY_FOX, ...MANY] : q === 'song' ? MANY : TRACKS, u);
+          if (types.includes('artist')) out.artists = pageOf([{ ...FOX, images: img('a1') }], u);
+          if (types.includes('album')) out.albums = pageOf([ALBUMS[0]], u);
+          return json(out);
+        }
+        if (u.pathname === '/v1/artists/a1/albums') return json(pageOf(ALBUMS, u));
+        if (u.pathname === '/v1/albums/b1') return json({ ...ALBUMS[0], tracks: { ...pageOf(ALBUM_TRACKS, new URL('https://x/?limit=2')) } });   // Spotify sends the first tracks along
+        if (u.pathname === '/v1/albums/b1/tracks') return json(pageOf(ALBUM_TRACKS, u));
+        if (u.pathname === '/v1/tracks/t1') return json(BY_FOX[0]);
         if (u.pathname === '/v1/me/player/devices') return json({ devices: [{ id: 'phone', name: 'My iPhone', is_active: true, is_restricted: false }] });
         if (u.pathname === '/v1/me/player/play') { seen.play.push({ device: u.searchParams.get('device_id'), body: req.postData() ? JSON.parse(req.postData()) : null }); return route.fulfill({ status: 204, headers: CORS }); }
         if (u.pathname === '/v1/me/player/pause') { seen.paused++; return route.fulfill({ status: 204, headers: CORS }); }
@@ -442,7 +462,11 @@ const sections = {
       await page.waitForFunction(() => window.__app && window.__app.ready && window.__app.spotify.connected());
       assert.equal(await page.evaluate(() => location.search), '', 'the one-time code is removed from the address');
       await openLib(page);
-      await page.click('#spTab');
+      // connected: the library opens on Spotify, and Spotify comes first in the row of chips
+      await page.waitForSelector('#spTab[aria-current=true]');
+      assert.deepEqual((await page.locator('#tabs button').allTextContents()).slice(0, 4), ['SPOTIFY', 'LIKED', 'MY SONGS', 'ARTISTS']);
+      assert.equal(await page.getAttribute('#search', 'placeholder'), 'search Spotify');
+      assert.match(await page.textContent('#spList .hint'), /show up here/, 'nothing played yet: one short hint');
       await page.fill('#search', 'paper');
       await page.waitForSelector('#spList [data-play]');
     }
@@ -463,13 +487,22 @@ const sections = {
     await w.page.evaluate(() => { const p = window.__sdk; p.cur = { id: 't1', uri: 'spotify:track:t1', name: 'Paper Lanterns', artists: [{ name: 'Neon Fox' }] }; p.paused = false; p.push(); });
     await w.page.waitForFunction(() => window.__app.deck.state().playing && document.getElementById('play').getAttribute('aria-label') === 'Pause');
     assert.equal(await w.page.getAttribute('#npLink', 'href'), 'https://open.spotify.com/track/t1');
-    // the cover: small next to the title, in the search results, and the real picture in COVER mode with the art around it
+    // the cover: small next to the title and in the search results; in COVER mode as characters, or as the real picture
     assert.equal(await w.page.getAttribute('#npCover', 'src'), 'https://i.scdn.co/image/small-t1');
     assert.equal(await w.page.getAttribute('#spList [data-play="0"] img', 'src'), 'https://i.scdn.co/image/small-t1');
     assert.ok(await w.page.locator('#bigCover').isHidden(), 'only in COVER mode');
     await w.page.click('#closeLibrary');
     await w.page.click('#modeBtn'); await w.page.click('#menu button[data-m=cover]');
-    assert.ok(await w.page.locator('#bigCover').isVisible());
+    await w.page.waitForFunction(() => window.__app.coverAs() === 'ascii');
+    assert.ok(await w.page.locator('#bigCover').isHidden(), 'drawn as characters: the picture stays away');
+    // a setting switches to the untouched picture, and the choice is kept
+    await w.page.click('#openLibrary'); await w.page.click('#openSettings');
+    assert.equal(await w.page.textContent('#coverBtn'), 'ASCII');
+    await w.page.click('#coverBtn');
+    await w.page.waitForFunction(() => document.getElementById('coverBtn').textContent === 'PICTURE' && window.__app.coverAs() === 'picture');
+    await w.page.waitForFunction(() => window.__app.db.kvGet('coverAscii').then(v => v === false));
+    await w.page.click('#closeSettings'); await w.page.click('#closeLibrary');
+    await w.page.waitForSelector('#bigCover', { state: 'visible' });
     assert.equal(await w.page.getAttribute('#bigCover img', 'src'), 'https://i.scdn.co/image/big-t1');
     assert.equal(await w.page.getAttribute('#bigCover', 'href'), 'https://open.spotify.com/track/t1');
     // Spotify songs move the art too: there is a music-like pattern while one plays
@@ -483,16 +516,22 @@ const sections = {
     await w.page.click('#modeBtn'); await w.page.click('#menu button[data-m=signal]');
     assert.ok(await w.page.locator('#bigCover').isHidden());
     await w.page.click('#openLibrary');
-    assert.ok(await w.page.locator('#npLike').isDisabled(), 'Spotify tracks are not in the device library');
+    // a Spotify song can be liked from the now-playing bar
+    assert.ok(await w.page.locator('#npLike').isEnabled());
+    await w.page.click('#npLike');
+    await w.page.waitForFunction(() => window.__app.db.kvGet('spLiked', []).then(l => l.length === 1 && l[0].id === 'sp:t1' && l[0].title === 'Paper Lanterns'));
+    await w.page.waitForFunction(() => document.getElementById('npLike').getAttribute('aria-pressed') === 'true');
+    await w.page.waitForSelector('#spList .row[data-sp="sp:t1"] [data-act=like][aria-pressed=true]');
     await w.page.click('#play');
     await w.page.waitForFunction(() => !window.__app.deck.state().playing);
     await w.page.click('#next');
     await w.page.waitForFunction(() => window.__nexted === true);
     // album drill-in
     await w.page.click('#spList [data-album=b1]');
-    await w.page.waitForSelector('#spList .crumb');
-    assert.equal(await w.page.locator('#spList [data-play]').count(), 2);
+    await w.page.waitForSelector('#spList .pagehead');
+    await w.page.waitForFunction(() => document.querySelectorAll('#spList [data-play]').length === 3);   // the album's third track came with a second request
     await w.page.click('#spList [data-back]');
+    await w.page.waitForFunction(() => document.querySelectorAll('#spList [data-play]').length === 2 && !document.querySelector('#spList .pagehead'));
     // searching your own songs offers the same search on Spotify
     await w.page.click('[data-tab=songs]');
     await w.page.fill('#search', 'paper');
@@ -531,6 +570,133 @@ const sections = {
     await w.page.waitForFunction(() => window.__app.artSource === 'spotify data');
     assert.match(await w.page.textContent('#spArtNote'), /real music/);
     await w.context.close();
+
+    // 3. browsing like Spotify: more results, artist and album pages, likes, recently played
+    w = await world({ sdk: true });
+    await importFiles(w.page, ['a.wav']);
+    await connect(w.page);
+    const p = w.page, rows = sel => p.locator(sel).count(), titles = sel => p.locator(sel + ' .t').allTextContents();
+    const searches = () => w.seen.api.filter(x => x.startsWith('/v1/search?q=song'));
+    // MORE SONGS adds the next ten below the ones shown, and goes away when Spotify has no more
+    await p.fill('#search', 'song');
+    await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 10);
+    await p.click('#spList [data-more=tracks]');
+    await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 20);
+    await p.click('#spList [data-more=tracks]');
+    await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 23);
+    assert.equal(await rows('#spList [data-more=tracks]'), 0);
+    assert.deepEqual(await titles('#spList .row[data-sp]'), MANY.map(t => t.name), 'the order stays as Spotify gave it');
+    assert.deepEqual(searches().map(x => new URLSearchParams(x.split('?')[1]).get('offset')), [null, '10', '20'], 'each page is asked for once');
+    assert.match(searches()[1], /type=track&/, 'only songs are asked for again');
+    assert.match(await p.textContent('#spList .row[data-sp="sp:m2"] .s'), /Mira Vale/, 'song rows name the artist');
+    // an artist's page: picture, songs by that artist only, albums with their year
+    await p.click('#spList [data-artist=a1]');
+    await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 6);
+    assert.match(await p.textContent('#spList .pagehead'), /Neon Fox/);
+    assert.equal(await p.getAttribute('#spList .pagehead img', 'src'), 'https://i.scdn.co/image/big-a1');
+    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Paper Lanterns', 'Glass Harbor', 'Song 1', 'Song 3', 'Song 5', 'Song 7']);
+    await p.click('#spList [data-more=atracks]');
+    await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 11);
+    assert.equal(await rows('#spList [data-album]'), 10);
+    assert.match(await p.textContent('#spList [data-album=b1]'), /Harbor.*2021/);
+    await p.click('#spList [data-more=aalbums]');
+    await p.waitForFunction(() => document.querySelectorAll('#spList [data-album]').length === 12);
+    assert.equal(await rows('#spList [data-more=aalbums]'), 0);
+    // an album's page: cover, name, artist, year, PLAY and every track
+    await p.click('#spList [data-album=b1]');
+    await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 3);
+    assert.match(await p.textContent('#spList .pagehead'), /Harbor.*Neon Fox.*2021/);
+    assert.equal(await p.getAttribute('#spList .pagehead img', 'src'), 'https://i.scdn.co/image/big-b1');
+    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Paper Lanterns', 'Glass Harbor', 'Low Tide']);
+    await p.click('#spList [data-playall]');
+    await p.waitForFunction(() => /Paper Lanterns/.test(document.querySelector('#npTitle').textContent));
+    assert.deepEqual(w.seen.play.at(-1).body, { uris: ['spotify:track:t1', 'spotify:track:t2', 'spotify:track:t3'], offset: { position: 0 } });
+    await p.click('#spList .row[data-sp="sp:t3"] .rowmain');
+    await p.waitForFunction(() => /Low Tide/.test(document.querySelector('#npTitle').textContent));
+    assert.equal(w.seen.play.at(-1).body.offset.position, 2);
+    // BACK goes one level at a time, and nothing is fetched again on the way
+    const asked = w.seen.api.length;
+    await p.click('#spList [data-back]');
+    await p.waitForFunction(() => /Neon Fox/.test(document.querySelector('#spList .pagehead').textContent) && document.querySelectorAll('#spList [data-album]').length === 12);
+    assert.equal(await rows('#spList .row[data-sp]'), 11);
+    await p.click('#spList [data-back]');
+    await p.waitForFunction(() => !document.querySelector('#spList .pagehead') && document.querySelectorAll('#spList .row[data-sp]').length === 23);
+    assert.equal(await rows('#spList [data-back]'), 0);
+    assert.equal(w.seen.api.length, asked);
+    // typing a new search leaves a page and shows results
+    await p.click('#spList [data-album=b1]');
+    await p.waitForSelector('#spList .pagehead');
+    await p.fill('#search', 'paper');
+    await p.waitForFunction(() => !document.querySelector('#spList .pagehead') && document.querySelectorAll('#spList .row[data-sp]').length === 2);
+    // liking from a row: the heart fills, and the song is kept on this device
+    await p.click('#spList .row[data-sp="sp:t2"] [data-act=like]');
+    await p.waitForSelector('#spList .row[data-sp="sp:t2"] [data-act=like][aria-pressed=true]');
+    await p.waitForFunction(() => window.__app.db.kvGet('spLiked', []).then(l => l.map(t => t.id).join() === 'sp:t2'));
+    const heart = await p.locator('#spList .row[data-sp="sp:t2"] [data-act=like]').boundingBox();
+    assert.ok(heart.width >= 40 && heart.height >= 40, 'the heart is big enough to tap');
+    // liking the playing song from the now-playing bar (Low Tide is playing)
+    assert.equal(await p.getAttribute('#npLike', 'aria-pressed'), 'false');
+    await p.click('#npLike');
+    await p.waitForFunction(() => window.__app.db.kvGet('spLiked', []).then(l => l.map(t => t.id).join() === 'sp:t3,sp:t2'));
+    await p.waitForFunction(() => document.getElementById('npLike').getAttribute('aria-pressed') === 'true');
+    // LIKED holds both kinds in one list: Spotify first, then your own songs
+    await p.fill('#search', '');
+    await p.click('[data-tab=liked]');
+    assert.deepEqual(await titles('#list .row[data-sp]'), ['Low Tide', 'Glass Harbor']);
+    assert.equal(await rows('#list .sec'), 0, 'one kind only: no labels');
+    assert.ok(await p.locator('#playAll').isVisible(), 'PLAY is offered for Spotify likes too');
+    await p.click('[data-tab=songs]');
+    await p.click('#list .row[data-id] [data-act=like]');
+    await p.click('[data-tab=liked]');
+    assert.deepEqual(await p.locator('#list .sec').allTextContents(), ['FROM SPOTIFY', 'MY SONGS']);
+    assert.equal(await rows('#list .row[data-id]'), 1);
+    assert.equal(await p.evaluate(() => { const r = [...document.querySelectorAll('#list .row')]; return r.findIndex(x => x.dataset.id) > r.findIndex(x => x.dataset.sp === 'sp:t2'); }), true, 'own songs come after the Spotify ones');
+    // tapping a liked Spotify song plays the liked Spotify songs from there
+    await p.click('#list .row[data-sp="sp:t2"] .rowmain');
+    await p.waitForFunction(() => /Glass Harbor/.test(document.querySelector('#npTitle').textContent));
+    assert.deepEqual(w.seen.play.at(-1).body, { uris: ['spotify:track:t3', 'spotify:track:t2'], offset: { position: 1 } });
+    await p.waitForSelector('#list .row.current[data-sp="sp:t2"]');
+    // PLAY on LIKED still starts your own liked songs
+    await p.click('#playAll');
+    await p.waitForFunction(() => window.__app.deck.source() === 'device' && window.__app.deck.state().song?.title === 'a');
+    // recently played: after reopening the library, Spotify's home lists what was played, newest first
+    await p.click('#closeLibrary'); await p.click('#openLibrary');
+    await p.click('#spTab');
+    await p.waitForFunction(() => document.querySelectorAll('#spList .row[data-sp]').length === 3);
+    assert.match(await p.textContent('#spList .sec'), /RECENT/);
+    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Glass Harbor', 'Low Tide', 'Paper Lanterns']);
+    assert.equal(await p.getAttribute('#spList .row[data-sp="sp:t2"] [data-act=like]', 'aria-pressed'), 'true', 'hearts show in every Spotify list');
+    await p.click('#spList .row[data-sp="sp:t3"] .rowmain');
+    await p.waitForFunction(() => /Low Tide/.test(document.querySelector('#npTitle').textContent));
+    assert.deepEqual(w.seen.play.at(-1).body, { uris: ['spotify:track:t2', 'spotify:track:t3', 'spotify:track:t1'], offset: { position: 1 } });
+    // one song can be looked up by its id, with its recording code
+    assert.deepEqual(await p.evaluate(() => window.__app.spotify.track('t1').then(t => [t.id, t.isrc])), ['sp:t1', 'ISRC-t1']);
+    // likes and recents survive a restart; the library opens on Spotify again
+    await p.reload();
+    await p.waitForFunction(() => window.__app && window.__app.ready);
+    await openLib(p);
+    await p.waitForSelector('#spTab[aria-current=true]');
+    assert.deepEqual(await titles('#spList .row[data-sp]'), ['Low Tide', 'Glass Harbor', 'Paper Lanterns']);
+    await p.click('[data-tab=liked]');
+    assert.deepEqual(await titles('#list .row[data-sp]'), ['Low Tide', 'Glass Harbor']);
+    // un-liking removes the song from LIKED
+    await p.click('#list .row[data-sp="sp:t3"] [data-act=like]');
+    await p.waitForFunction(() => document.querySelectorAll('#list .row[data-sp]').length === 1);
+    assert.deepEqual(await p.evaluate(() => window.__app.db.kvGet('spLiked', []).then(l => l.map(t => t.id))), ['sp:t2']);
+    // the backup file carries liked Spotify songs to another device
+    await p.click('#openSettings');
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#exportBackup')]);
+    const file = path.join(path.dirname(fx['a.wav']), 'backup-sp.json');
+    await dl.saveAs(file);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).spotifyLiked.map(t => t.title), ['Glass Harbor']);
+    await w.context.close();
+    const other = await fresh();
+    await openLib(other.page);
+    await other.page.setInputFiles('#backupPick', file);
+    await other.page.waitForFunction(() => /1 liked Spotify song/.test(document.querySelector('#backupReport').textContent));
+    await other.page.click('[data-tab=liked]');
+    assert.deepEqual(await other.page.locator('#list .row[data-sp] .t').allTextContents(), ['Glass Harbor'], 'shown under LIKED even before Spotify is connected');
+    await other.context.close();
   },
 };
 

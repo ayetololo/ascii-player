@@ -1,6 +1,6 @@
 # ASCII Player — handoff
 
-Last updated: 2026-12-04 (second working day, version 3 published). Read this first, then
+Last updated: 2026-12-04 (second working day, versions 3 and 4 published). Read this first, then
 `docs/superpowers/specs/2026-12-03-ascii-player-design.md` for the original design.
 This file is in a public repository: keep personal details out of it.
 
@@ -35,6 +35,14 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
   push it up all the way", "way way cooler") must be a separate mode (SIGNAL 2). HORIZON: the mountains
   "look glitchy" when they reach the camera, "black lines on the sun", and its music reactivity should be
   "crazier" (all three addressed). Still says they "can't download the actual apps" on either device.
+- After version 3 (same day): "i dont like the ascii art getting bigger because of performance issues, it destroys
+  the purpose" (automatic coarsening removed; LIGHT now only lowers the frame rate); SIGNAL 2 "a bit too bloated
+  and too much" (slimmed to thin strokes); wants Spotify covers "also in ascii art" with a setting to switch
+  (done, knowing Spotify's design rules say not to alter artwork: told plainly, their choice); the glow around
+  the cover "not as aggressive" and matching the song "way way more"; "i cant like spotify songs"; Spotify search
+  should be "the main thing and local songs the second option"; more results, artist and album pages "basically
+  like spotify but in our style". Repeated twice: SIGNAL on Spotify songs "doesnt work at all like the local
+  songs" — this matters most to them (see the real-beat route below; a full match is impossible on iPhone).
 - Offline playback is mandatory for their own files. They would like the app to replace Spotify.
 - They were disappointed that it is a web app ("I thought it was an actual app, it takes a lot of memory").
   Explained: native iPhone app needs a Mac and a paid Apple account; a packaged PC program uses the same engine.
@@ -66,16 +74,23 @@ web app (PWA): static files, plain JavaScript modules, no build step, no server.
      within 4 s) → its stored table is used;
   2. Spotify's audio-analysis data (`js/spanalysis.js` turns it into the same table). Spotify refuses this
      (403) to apps registered since 2024-11-27, so for this person it will almost certainly say no;
-  3. otherwise a music-like pattern from `js/synth.js` (tempo, drums, sections derived from the track id).
+  3. the song's real beat times from the open databases MusicBrainz + AcousticBrainz (`js/beats.js`): found
+     by ISRC (`external_ids.isrc`) or by title/artist/length, then the pattern's drum lands on every real beat
+     and the loudness tilt comes from the measurement. Both APIs were alive and browser-readable (CORS) on
+     2026-12-04; AcousticBrainz stopped collecting in 2022, so newer songs are missing. Results (also misses)
+     are kept in kv `spBeats` (last 120 songs). Sections/quiet parts are still invented;
+  4. otherwise a music-like pattern from `js/synth.js` (tempo, drums, sections derived from the track id).
      It is not the real sound.
   On computers only: SETTINGS → "Art listens to Spotify songs" uses the microphone (`createMicLevels` in
   `js/levels.js`) so the art follows what the speakers play. Not offered on iPhone (the microphone changes
   the audio session there and is cut off when the app is in the background).
-- Performance: the engine measures its own draw cost, skips frames (every 2nd or 3rd) and makes the
-  characters coarser step by step when a mode stays too slow. SETTINGS → "Art detail" FULL / LIGHT
-  (LIGHT = larger characters, half frame rate; kv key `detail`).
-- Spotify covers: shown as the untouched picture (small next to the title and in search results; large in
-  COVER mode with the characters glowing around it), linked to the song on Spotify.
+- Performance: the engine measures its own draw cost and skips frames (every 2nd or 3rd) when a mode is too
+  slow. It never makes the characters bigger (the person rejected that). SETTINGS → "Art detail" FULL / LIGHT
+  (LIGHT = half frame rate, same characters; kv key `detail`).
+- Spotify covers: small untouched pictures next to the title and in lists. COVER mode draws the cover as
+  characters by default (SETTINGS → "Spotify covers" ASCII / PICTURE, kv `coverAscii`; the picture is read from
+  i.scdn.co, which allows it) with a calm, smoothed glow around it; PICTURE lays the untouched picture on top.
+  Dark covers are stretched to the full character range (`engine.setCover`). Songs link to Spotify either way.
 - Install help: an INSTALL APP button (top of the art screen and in settings), shown only in a browser tab.
 - Spotify section (online only): the person pastes their own Spotify Client ID in settings, logs in (PKCE,
   no secret), then searches songs/artists/albums under LIBRARY → SPOTIFY (searching your own songs also offers the same search on Spotify). Playback tries Spotify's in-browser
@@ -119,8 +134,9 @@ the Spotify app shows up in ASCII Player).
 
 - Never build anything that rips or downloads music, or gets around Spotify's protection. Offline Spotify is
   not possible legally; say so plainly when it comes up.
-- Spotify developer rules: do not alter album covers (COVER mode must never ASCII-fy Spotify artwork), link
-  tracks back to Spotify, personal non-commercial use only. One grey area was disclosed to the person: the
+- Spotify developer rules: link tracks back to Spotify, personal non-commercial use only. Their design rules also
+  say not to alter album covers; the person explicitly asked for ASCII covers anyway and was told about the
+  rule (the PICTURE setting is the compliant form). Do not remove the setting or the link. One grey area was disclosed to the person: the
   policy forbids synchronising recordings with "visual media"; by default the art moves to a generated
   pattern (`js/synth.js`), and can follow the person's own copy of the song or the microphone (see above).
 - SIGNAL stays as it is unless the person asks otherwise; experiments go into separate modes.

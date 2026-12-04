@@ -102,9 +102,77 @@ test('search results are reduced to what the screen needs', async () => {
   } });
   const r = await sp.search('paper lanterns');
   assert.match(calls.at(-1).url, /\/v1\/search\?q=paper\+lanterns&type=track%2Cartist%2Calbum&limit=10$/);
-  assert.deepEqual(r.tracks, [{ id: 'sp:t1', uri: 'spotify:track:t1', title: 'Paper Lanterns', artist: 'Neon Fox, Mira', album: 'Harbor', duration: 201.5, url: 'https://open.spotify.com/track/t1', spotify: true }]);
+  assert.deepEqual(r.tracks, [{ id: 'sp:t1', uri: 'spotify:track:t1', title: 'Paper Lanterns', artist: 'Neon Fox, Mira', album: 'Harbor', duration: 201.5, url: 'https://open.spotify.com/track/t1', spotify: true, isrc: '' }]);
   assert.deepEqual(r.artists, [{ id: 'a1', name: 'Neon Fox' }]);
-  assert.deepEqual(r.albums, [{ id: 'b1', name: 'Harbor', artist: 'Neon Fox' }]);
+  assert.deepEqual(r.albums, [{ id: 'b1', name: 'Harbor', artist: 'Neon Fox', artistId: '', year: '' }]);
+  assert.deepEqual(r.more, { tracks: false, artists: false, albums: false }, 'nothing further to load');
+});
+
+// ----- browsing: more results, artist pages, album pages -----
+async function connected(replies = []) {
+  const w = setup({ replies: [{ status: 200, json: TOKENS }] });
+  await w.sp.beginLogin('client123');
+  await w.sp.finishLogin(new URLSearchParams({ code: 'CODE', state: w.store.get('spotifyLogin').state }));
+  w.replies.push(...replies);
+  return w;
+}
+const raw = (i, artists = [{ id: 'a1', name: 'Neon Fox' }]) => ({ id: 't' + i, uri: 'spotify:track:t' + i, name: 'Song ' + i, duration_ms: 1000 * i, artists, external_ids: { isrc: 'ISRC' + i } });
+const ten = from => Array.from({ length: 10 }, (_, k) => raw(from + k));
+
+test('search can ask for the next page of one kind, and says whether more is left', async () => {
+  const { sp, calls } = await connected([
+    { status: 200, json: { tracks: { items: ten(1), next: 'https://api.spotify.com/v1/search?offset=10' }, artists: { items: [{ id: 'a1', name: 'Neon Fox', images: [{ url: 'https://i.scdn.co/image/big' }, { url: 'https://i.scdn.co/image/small' }] }], next: null }, albums: { items: [{ id: 'b1', name: 'Harbor', release_date: '2021-03-05', artists: [{ id: 'a1', name: 'Neon Fox' }] }], next: null } } },
+    { status: 200, json: { tracks: { items: [raw(11), raw(12)], next: null } } },
+  ]);
+  const first = await sp.search('song');
+  assert.equal(first.tracks.length, 10);
+  assert.equal(first.tracks[0].isrc, 'ISRC1');
+  assert.deepEqual(first.more, { tracks: true, artists: false, albums: false });
+  assert.deepEqual(first.artists, [{ id: 'a1', name: 'Neon Fox', cover: 'https://i.scdn.co/image/big', thumb: 'https://i.scdn.co/image/small' }]);
+  assert.deepEqual(first.albums, [{ id: 'b1', name: 'Harbor', artist: 'Neon Fox', artistId: 'a1', year: '2021' }]);
+  const next = await sp.search('song', { type: 'track', offset: 10 });
+  assert.match(calls.at(-1).url, /\/v1\/search\?q=song&type=track&limit=10&offset=10$/);
+  assert.deepEqual(next.tracks.map(t => t.id), ['sp:t11', 'sp:t12']);
+  assert.equal(next.more.tracks, false, 'fewer than asked for: that was the last page');
+});
+
+test('an artist\'s songs come from a search by name, keeping only tracks by that artist', async () => {
+  const { sp, calls } = await connected([{ status: 200, json: { tracks: { items: [raw(1), raw(2, [{ id: 'zz', name: 'Neon Fox Tribute' }]), raw(3, [{ id: 'q', name: 'Mira' }, { id: 'a1', name: 'Neon Fox' }]), ...ten(4).slice(0, 7)], next: 'x' } } }]);
+  const r = await sp.artistTracks('a1', 'Neon "Fox"', 10);
+  const u = new URL(calls.at(-1).url);
+  assert.equal(u.pathname, '/v1/search');
+  assert.deepEqual([u.searchParams.get('q'), u.searchParams.get('type'), u.searchParams.get('limit'), u.searchParams.get('offset')], ['artist:"Neon Fox"', 'track', '10', '10']);
+  assert.equal(r.tracks.length, 9);
+  assert.ok(!r.tracks.some(t => t.id === 'sp:t2'));
+  assert.equal(r.more, true);
+});
+
+test('an artist\'s albums and singles come a page at a time, with the year', async () => {
+  const { sp, calls } = await connected([{ status: 200, json: { items: [{ id: 'b1', name: 'Harbor', release_date: '2021-03-05', artists: [{ id: 'a1', name: 'Neon Fox' }], images: [{ url: 'https://i.scdn.co/image/b1' }] }], next: null } }]);
+  const r = await sp.artistAlbums('a1', 10);
+  assert.match(calls.at(-1).url, /\/v1\/artists\/a1\/albums\?include_groups=album%2Csingle&limit=10&offset=10$/);
+  assert.deepEqual(r, { albums: [{ id: 'b1', name: 'Harbor', artist: 'Neon Fox', artistId: 'a1', year: '2021', cover: 'https://i.scdn.co/image/b1', thumb: 'https://i.scdn.co/image/b1' }], more: false });
+});
+
+test('an album page has its details and every track, also when the album is longer than one page', async () => {
+  const simple = i => ({ id: 't' + i, uri: 'spotify:track:t' + i, name: 'Song ' + i, duration_ms: 1000, artists: [{ id: 'a1', name: 'Neon Fox' }] });
+  const { sp, calls } = await connected([
+    { status: 200, json: { id: 'b1', name: 'Harbor', release_date: '2021', artists: [{ id: 'a1', name: 'Neon Fox' }], images: [{ url: 'https://i.scdn.co/image/b1' }], tracks: { items: [simple(1), simple(2)], total: 3, limit: 2, next: 'x' } } },
+    { status: 200, json: { items: [simple(3)], total: 3, next: null } },
+  ]);
+  const a = await sp.album('b1');
+  assert.match(calls.at(-2).url, /\/v1\/albums\/b1$/);
+  assert.match(calls.at(-1).url, /\/v1\/albums\/b1\/tracks\?limit=2&offset=2$/);
+  assert.deepEqual([a.id, a.name, a.artist, a.artistId, a.year, a.cover], ['b1', 'Harbor', 'Neon Fox', 'a1', '2021', 'https://i.scdn.co/image/b1']);
+  assert.deepEqual(a.tracks.map(t => t.id), ['sp:t1', 'sp:t2', 'sp:t3']);
+  assert.deepEqual([a.tracks[2].album, a.tracks[2].thumb], ['Harbor', 'https://i.scdn.co/image/b1'], 'album tracks carry the album\'s name and cover');
+});
+
+test('one track can be looked up by its id', async () => {
+  const { sp, calls } = await connected([{ status: 200, json: { ...raw(7), album: { name: 'Harbor' } } }]);
+  const t = await sp.track('t7');
+  assert.match(calls.at(-1).url, /\/v1\/tracks\/t7$/);
+  assert.deepEqual([t.id, t.isrc, t.album], ['sp:t7', 'ISRC7', 'Harbor']);
 });
 
 test('disconnecting forgets the tokens but keeps the client id for next time', async () => {
